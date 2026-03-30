@@ -63,3 +63,11 @@ All skills enforce:
 - Explain trade-offs and decision criteria
 - Document anti-patterns with rationale
 - Under 2,000 words per skill
+
+## Commit Standards
+
+- Omit AI attribution from commit messages.
+- No AI-generated badges or footers in commit messages
+- No "Generated with" disclaimers
+- Commits must read as if written by a human engineer
+- Follow Conventional Commits format without AI tooling markers
