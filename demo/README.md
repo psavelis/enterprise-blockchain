@@ -36,7 +36,7 @@ Open [http://localhost:3000](http://localhost:3000) to view the demo.
 
 ## Local Stone verification
 
-Install the native verifier and select Cross-Border FX, Fiat and Local Stone verifier. The server verifies the enrolled single-debit proof before recording a simulated USD posting. Other scenarios use the explicit mock mode. [Verifier setup and fixture](../examples/stone-verification/README.md).
+Run `npm ci` in `demo/`, install the native verifier and select Cross-Border FX, Fiat and Local Stone verifier. The server verifies the enrolled single-debit proof before recording a simulated USD posting. Other scenarios use the explicit mock mode. [Verifier setup and fixture](../examples/stone-verification/README.md).
 
 ## Scenarios
 
