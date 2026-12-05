@@ -13,7 +13,7 @@
     "test:e2e": "playwright test",
     "test:e2e:ui": "playwright test --ui",
     "test:e2e:headed": "playwright test --headed",
-    "test:e2e:prover": "ENABLE_REAL_PROVER=true STONE_PROVER_URL=http://localhost:10000 playwright test --reporter=html,json --output=e2e-results",
+    "test:e2e:prover": "playwright test e2e/real-prover.spec.ts --reporter=list --project=chromium",
     "docker:up": "docker compose up -d",
     "docker:down": "docker compose down",
     "docker:logs": "docker compose logs -f",

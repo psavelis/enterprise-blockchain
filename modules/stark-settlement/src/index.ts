@@ -172,7 +172,10 @@ export {
   StoneProofAdapter,
   createStoneProofAdapter,
 } from "./infrastructure/adapters/stone-proof-adapter";
-export type { StoneProofAdapterConfig } from "./infrastructure/adapters/stone-proof-adapter";
+export type {
+  StoneProofAdapterConfig,
+  StoneVerificationProfile,
+} from "./infrastructure/adapters/stone-proof-adapter";
 
 // External Chains
 export {
@@ -358,6 +361,7 @@ export interface ProductionContextOptions extends Omit<
   CreateContextOptions,
   "tier1BatchSize" | "tier2BatchSize"
 > {
+  stoneProfile?: import("./infrastructure/adapters/stone-proof-adapter").StoneVerificationProfile;
   /** Stone prover gRPC endpoint (default: localhost:10000) */
   proverEndpoint?: string;
   /** Path to compiled Cairo artifacts (default: ./cairo/artifacts) */
@@ -389,6 +393,7 @@ export function createProductionContext(
       });
     } else {
       starkProver = new StoneProofAdapter(clock, {
+        ...(options.stoneProfile ? { profile: options.stoneProfile } : {}),
         proverEndpoint: options.proverEndpoint ?? "localhost:10000",
         cairoArtifactsPath: options.cairoArtifactsPath ?? "./cairo/artifacts",
         tier1BatchSize: 128,

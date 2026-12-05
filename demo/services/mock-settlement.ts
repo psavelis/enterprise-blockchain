@@ -130,7 +130,7 @@ export async function* runSettlementGenerator(
     proverLatencyMs: Math.round(
       STEP_DURATIONS.reduce((a, b) => a + b, 0) * (useRealProver ? 2 : 1),
     ),
-    verificationResult: "VALID",
+    verificationResult: "SIMULATED",
   };
   yield { type: "proof:report", report: proofReport };
 }

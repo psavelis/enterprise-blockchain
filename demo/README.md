@@ -34,32 +34,9 @@ npm run dev
 
 Open [http://localhost:3000](http://localhost:3000) to view the demo.
 
-## Full Infrastructure Mode
+## Local Stone verification
 
-For production-like demonstration with real STARK proof generation:
-
-```bash
-# First time build (30-45 minutes for Stone prover)
-npm run docker:full:build
-
-# Start all services
-npm run docker:full
-
-# View logs
-npm run docker:full:logs
-
-# Stop services
-npm run docker:full:down
-```
-
-### Resource Requirements
-
-| Resource | Minimum  | Recommended |
-| -------- | -------- | ----------- |
-| RAM      | 16 GB    | 32 GB       |
-| CPU      | 4 cores  | 8 cores     |
-| Disk     | 10 GB    | 20 GB       |
-| Network  | Required | Required    |
+Install the native verifier and select Cross-Border FX, Fiat and Local Stone verifier. The server verifies the enrolled single-debit proof before recording a simulated USD posting. Other scenarios use the explicit mock mode. [Verifier setup and fixture](../examples/stone-verification/README.md).
 
 ## Scenarios
 
@@ -113,61 +90,7 @@ Enterprise procurement with secret-shared supplier bids, threshold reveal, and w
 
 ## Architecture
 
-```
-+-----------------------------------------------------------+
-|                    Demo Frontend                          |
-|                   (Next.js + React)                       |
-+-----------------------------------------------------------+
-|                      API Layer                            |
-|            (SSE Streaming + Session Mgmt)                 |
-+-----------------------------------------------------------+
-|                 Settlement Services                       |
-|    +--------------+  +--------------+  +--------------+   |
-|    | Mock Prover  |  | Stone Prover |  | Real Prover  |   |
-|    |   (Fast)     |  |   (Docker)   |  |   (gRPC)     |   |
-|    +--------------+  +--------------+  +--------------+   |
-+-----------------------------------------------------------+
-|                   Rail Adapters                           |
-|    +--------------+  +--------------+  +--------------+   |
-|    |   Solana     |  |   Bitcoin    |  |    Fiat      |   |
-|    |   Devnet     |  |   Testnet    |  |  ISO 20022   |   |
-|    +--------------+  +--------------+  +--------------+   |
-+-----------------------------------------------------------+
-```
-
-## Proof Aggregation Pipeline
-
-```
-Base Proofs (per transaction)
-       │
-       ▼
-  ┌─────────┐
-  │ Tier-1  │  128 → 1 aggregation
-  │  Batch  │
-  └────┬────┘
-       │
-       ▼
-  ┌─��───────┐
-  │ Tier-2  │  64 → 1 aggregation
-  │  Block  │
-  └────┬────┘
-       │
-       ▼
-   Block Proof
-   (Settlement)
-```
-
-## Full Stack Services
-
-When running in full infrastructure mode:
-
-| Service      | URL                    | Purpose                |
-| ------------ | ---------------------- | ---------------------- |
-| Demo App     | http://localhost:3000  | Main interface         |
-| Jaeger       | http://localhost:16686 | Distributed tracing    |
-| Prometheus   | http://localhost:9090  | Metrics & alerts       |
-| Besu RPC     | http://localhost:8545  | Local EVM              |
-| Stone Prover | http://localhost:10000 | STARK proof generation |
+The Next.js POST route creates a signed single-use session. Its SSE route selects the requested proof mode. In mock mode the server simulates aggregation and settlement. In Stone mode the server loads the enrolled Cairo fixture, verifies it with the locally pinned binary and calls the simulated USD rail through the same settlement service as the CLI.
 
 ## Development
 
@@ -252,7 +175,7 @@ npm run test:e2e:ui
 
 ### Proof Reports
 
-When running with real prover, reports are generated in `e2e-results/proofs/`:
+The event stream delivers a `proof:report` with the verifier verdict. Explicit mock mode reports `SIMULATED`. A verified Stone fixture produces a report like this:
 
 ```json
 {
@@ -265,18 +188,6 @@ When running with real prover, reports are generated in `e2e-results/proofs/`:
 ```
 
 ## Troubleshooting
-
-### Stone Prover Build Fails
-
-The Stone prover requires significant resources:
-
-```bash
-# Check Docker memory (should be 8GB+)
-docker system info | grep Memory
-
-# On macOS, increase in Docker Desktop:
-# Preferences → Resources → Memory → 8GB+
-```
 
 ### Rate Limiting in Tests
 
@@ -296,15 +207,9 @@ lsof -i :3000
 PORT=3001 npm run dev
 ```
 
-### Real Prover Connection Issues
+### Stone fixture verification fails
 
-```bash
-# Check prover health
-curl http://localhost:10000/health
-
-# View prover logs
-npm run docker:full:logs -- stone-prover
-```
+Check `STONE_VERIFIER`, `STONE_VERIFIER_SHA256`, the fixture file and the Cross-Border FX / Fiat selection against the [fixture instructions](../examples/stone-verification/README.md).
 
 ## Security
 
@@ -314,25 +219,13 @@ npm run docker:full:logs -- stone-prover
 - Input validation with Zod schemas
 - No secrets in frontend
 
-## External Dependencies
-
-| Service         | Network                              | Cost |
-| --------------- | ------------------------------------ | ---- |
-| Solana Devnet   | https://api.devnet.solana.com        | Free |
-| Bitcoin Testnet | https://blockstream.info/testnet/api | Free |
-
-### Getting Testnet Tokens
-
-- **Solana**: https://faucet.solana.com/
-- **Bitcoin**: https://bitcoinfaucet.uo1.net/
-
 ## Tech Stack
 
 - **Framework**: Next.js 16 (App Router)
 - **UI**: React 19, Tailwind CSS 4, Lucide Icons
 - **Testing**: Vitest, React Testing Library, Playwright
 - **Validation**: Zod
-- **Prover**: Stone STARK Prover (Docker)
+- **Prover**: local Stone v6 CPU AIR verifier or explicit simulation
 - **Observability**: OpenTelemetry, Jaeger, Prometheus
 
 ## License
