@@ -64,7 +64,11 @@ export function requireLedgerTransport(
   ledger: string,
   dependency: string,
 ): void {
-  if (ledgerPaymentProfile(value).paymentProfile === "cnsa-2.0")
+  const selected = ledgerPaymentProfile(value).paymentProfile;
+  const configured = ledgerPaymentProfile(
+    process.env.PAYMENT_PROFILE,
+  ).paymentProfile;
+  if (selected === "cnsa-2.0" || configured === "cnsa-2.0")
     throw new Error(
       ledger +
         " strict payment connection refused: " +
