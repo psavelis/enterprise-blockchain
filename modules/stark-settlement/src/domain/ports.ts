@@ -100,6 +100,14 @@ export interface StarkProofGeneratorPort {
  * - PostgresLedgerStore: For production (future)
  */
 export interface LedgerPersistencePort {
+  getStateRoot(): string;
+  /** Compare-and-swap the state root, balances, proof and idempotency record in one commit. */
+  commitPosting(
+    tx: LedgerTransaction,
+    proof: BaseProof,
+    before: string,
+    after: string,
+  ): Promise<boolean>;
   // ─── Accounts ───────────────────────────────────────────────────────────
 
   /**

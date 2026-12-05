@@ -30,7 +30,15 @@
  *   --real-prover  Use Stone prover for real STARK proofs (requires Docker)
  */
 
+import assert from "node:assert/strict";
 import {
+  BankKeyDirectory,
+  SoftwareBankKeyProvider,
+  MlDsaSigner,
+  encodeBankKeyRecord,
+} from "../../modules/mpc/src/index";
+import {
+  type TransactionPayload,
   createDefaultContext,
   createProductionContext,
   LedgerService,
@@ -131,20 +139,35 @@ async function main(): Promise<void> {
   // Generate ML-DSA-65 keypairs for participants
   console.log("[1.1] Generating ML-DSA-65 keypairs for participants...\n");
 
+  const registrar = new MlDsaSigner();
+  const root = registrar.generateKeyPair("ml-dsa-65");
+  const directory = new BankKeyDirectory(root.publicKey);
   const participants = [
     { name: "Bank-A (Singapore)", role: "sender" },
     { name: "Bank-B (London)", role: "recipient" },
     { name: "Bank-C (New York)", role: "recipient" },
     { name: "Settlement Corp", role: "operator" },
   ].map((p) => {
-    const keypair = ctx.dilithium.generateKeyPair();
-    const publicKeyHash = ctx.dilithium.hashPublicKey(keypair.publicKey);
-    console.log(`  ${p.name} (${p.role})`);
-    console.log(`    Public key hash: ${publicKeyHash.slice(0, 32)}...`);
-    console.log(
-      `    Key size: ${keypair.publicKey.length} bytes (ML-DSA-65)\n`,
+    const provider = new SoftwareBankKeyProvider(p.name, directory);
+    const key = provider.generate("ledger-spending");
+    const record = {
+      ...key,
+      revision: 1,
+      validFrom: ctx.clock.now(),
+      validUntil: ctx.clock.now() + 86400000,
+      revoked: false,
+    };
+    directory.publish(
+      record,
+      registrar.sign(encodeBankKeyRecord(record), root.secretKey, "ml-dsa-65")
+        .signature,
     );
-    return { ...p, keypair, publicKeyHash };
+    const publicKey = Buffer.from(
+      directory.resolve(p.name, "ledger-spending").publicKey,
+      "base64",
+    );
+    console.log(`  ${p.name}: enrolled ML-DSA-65 software spending handle`);
+    return { ...p, provider, key, publicKey };
   });
 
   // Create mirror accounts for each asset type
@@ -157,6 +180,7 @@ async function main(): Promise<void> {
       const account = await ledger.createAccount({
         externalAddress: `${participant.name.toLowerCase().replace(/[^a-z]/g, "")}-${assetType.toLowerCase()}`,
         assetType,
+        spendingPublicKey: participant.publicKey,
         initialBalance: assetType === "USD" ? 10000000n : 10000000000n, // 100k USD or 10 SOL/BTC
         metadata: { owner: participant.name, role: participant.role },
       });
@@ -204,19 +228,58 @@ async function main(): Promise<void> {
 
     const amount = assetType === "USD" ? 100000n : 100000000n; // $1000 or 0.1 SOL/BTC
 
-    const result = await ledger.submitTransaction({
+    const now = ctx.clock.now();
+    const payload: TransactionPayload = {
+      ledgerId: ledger.ledgerId,
+      txId: ctx.clock.uuid(),
       type: "transfer",
       fromAccountId: fromAccount.id,
       toAccountId: toAccount.id,
       assetType,
-      amount,
-      signerSecretKey: sender.keypair.secretKey,
-      signerPublicKey: sender.keypair.publicKey,
+      amount: amount.toString(),
+      idempotencyKey: ctx.clock.uuid(),
+      createdAt: now,
+      expiresAt: now + 300000,
       metadata: {
         reference: `XBORDER-${i.toString().padStart(4, "0")}`,
         corridor: `${sender.name} -> ${recipient.name}`,
       },
-    });
+    };
+    const bytes = ctx.transactionSigning.serializePayload(payload);
+    const signed = {
+      payload,
+      signature: sender.provider.sign(
+        "ledger-spending",
+        sender.key.handle,
+        bytes,
+      ),
+    };
+    const initial = (await ledger.getAccount(fromAccount.id))!.balance;
+    if (i === 0) {
+      const other = recipient.provider.sign(
+        "ledger-spending",
+        recipient.key.handle,
+        bytes,
+      );
+      await assert.rejects(
+        ledger.submitTransaction({ payload, signature: other }),
+        /authorization refused/,
+      );
+      assert.equal((await ledger.getAccount(fromAccount.id))!.balance, initial);
+    }
+    const result = await ledger.submitTransaction(signed);
+    if (i === 0) {
+      const replay = await ledger.submitTransaction(signed);
+      assert.equal(replay.isDuplicate, true);
+      assert.equal(replay.baseProof.proofId, result.baseProof.proofId);
+      assert.equal(
+        (await ledger.getAccount(fromAccount.id))!.balance,
+        initial - amount,
+      );
+      console.log(
+        "Ledger refused the other signer, posted the owner transfer once and returned the same proof on retry",
+      );
+    }
 
     console.log(
       `  TX ${i + 1}/${TOTAL_TXS_PER_BLOCK}: ${assetType} ${formatAmount(amount, assetType)}`,

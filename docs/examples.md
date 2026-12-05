@@ -50,9 +50,9 @@ See the [packed SDK interoperability example](../examples/kyber-kem-key-exchange
 
 ## STARK Settlement
 
-| Example                         | Technique                                                                                       |
-| ------------------------------- | ----------------------------------------------------------------------------------------------- |
-| `stark-cross-border-settlement` | Recursive STARK proofs with ML-DSA-65 signatures, multi-rail settlement (Solana, Bitcoin, fiat) |
+| Example                                                                                    | Technique                                                                      |
+| ------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------ |
+| [Account-authorized STARK settlement](../examples/stark-cross-border-settlement/README.md) | Enrolled ML-DSA-65 owner signs externally, replay returns the original receipt |
 
 The [payment TLS demo](../examples/hybrid-kem-settlement/README.md#local-authenticated-transport) exercises peer authentication, credential rotation and the negotiated hybrid group.
 

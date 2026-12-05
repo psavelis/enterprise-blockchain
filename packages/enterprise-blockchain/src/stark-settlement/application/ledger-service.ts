@@ -19,7 +19,6 @@ import type {
   MirrorAccount,
   LedgerTransaction,
   TransactionPayload,
-  TransactionType,
   BaseProof,
 } from "../domain/entities.js";
 import type { SettlementContext } from "../index.js";
@@ -31,6 +30,8 @@ import { StateRoot } from "../domain/value-objects.js";
 export interface CreateAccountOptions {
   /** External chain address (Solana pubkey, BTC address, fiat account) */
   externalAddress: string;
+  /** Authenticated enrollment at the account-creation boundary. */
+  spendingPublicKey: Uint8Array;
   /** Asset type */
   assetType: AssetType;
   /** Initial balance (default: 0) */
@@ -43,24 +44,8 @@ export interface CreateAccountOptions {
  * Options for submitting a transaction.
  */
 export interface SubmitTransactionOptions {
-  /** Transaction type */
-  type: TransactionType;
-  /** Source account ID (required for transfer/withdrawal) */
-  fromAccountId?: string;
-  /** Destination account ID (required for deposit/transfer) */
-  toAccountId?: string;
-  /** Asset type */
-  assetType: AssetType;
-  /** Amount in atomic units */
-  amount: bigint;
-  /** Signer's secret key (ML-DSA-65) */
-  signerSecretKey: Uint8Array;
-  /** Signer's public key (ML-DSA-65) */
-  signerPublicKey: Uint8Array;
-  /** Optional metadata */
-  metadata?: Record<string, string>;
-  /** Optional idempotency key (auto-generated if not provided) */
-  idempotencyKey?: string;
+  payload: TransactionPayload;
+  signature: Uint8Array;
 }
 
 /**
@@ -79,10 +64,14 @@ export interface SubmitTransactionResult {
  * Ledger service for managing accounts and transactions.
  */
 export class LedgerService {
-  private currentStateRoot: StateRoot;
-
-  constructor(private readonly ctx: SettlementContext) {
-    this.currentStateRoot = StateRoot.genesis();
+  readonly #fundingKey: string | undefined;
+  constructor(
+    private readonly ctx: SettlementContext,
+    readonly ledgerId = "local-stark-ledger",
+    fundingPublicKey?: Uint8Array,
+  ) {
+    this.#fundingKey =
+      fundingPublicKey && Buffer.from(fundingPublicKey).toString("base64");
   }
 
   // ─────────────────────────────────────────────────────────────────────────
@@ -96,12 +85,20 @@ export class LedgerService {
     const now = this.ctx.clock.now();
     const id = this.ctx.clock.uuid();
 
+    if (
+      !options.spendingPublicKey?.length ||
+      (options.initialBalance ?? 0n) < 0n
+    )
+      throw new Error("Invalid account enrollment");
     const account: MirrorAccount = {
+      spendingPublicKey: Buffer.from(options.spendingPublicKey).toString(
+        "base64",
+      ),
       id,
       externalAddress: options.externalAddress,
       assetType: options.assetType,
       balance: options.initialBalance ?? 0n,
-      lastProofRoot: this.currentStateRoot.toString().replace("0x", ""),
+      lastProofRoot: this.getCurrentStateRoot().toString().replace("0x", ""),
       createdAt: now,
       updatedAt: now,
       isActive: true,
@@ -109,11 +106,6 @@ export class LedgerService {
     };
 
     await this.ctx.ledgerStore.createAccount(account);
-
-    // Update state root to reflect new account
-    this.currentStateRoot = this.currentStateRoot.hash(
-      new TextEncoder().encode(serializeWithBigInt(account)),
-    );
 
     // Emit event
     this.ctx.events.emit({
@@ -168,154 +160,158 @@ export class LedgerService {
   // Transaction Submission
   // ─────────────────────────────────────────────────────────────────────────
 
-  /**
-   * Submit a transaction to the ledger.
-   *
-   * The transaction is:
-   * 1. Validated (balances, account existence)
-   * 2. Signed with ML-DSA-65
-   * 3. Recorded in the ledger
-   * 4. A base STARK proof is generated
-   * 5. Account balances are updated
-   *
-   * @returns The transaction and its base proof
-   * @throws If validation fails
-   */
+  /** Verify the enrolled authority and atomically record the proved transaction. */
   async submitTransaction(
     options: SubmitTransactionOptions,
   ): Promise<SubmitTransactionResult> {
-    const now = this.ctx.clock.now();
-    const txId = this.ctx.clock.uuid();
-
-    // Generate idempotency key if not provided
-    const idempotencyKey =
-      options.idempotencyKey ??
-      createHash("sha256").update(`${txId}:${now}`).digest("hex");
-
-    // Check for duplicate (idempotent replay)
-    const existingTxs =
-      await this.ctx.ledgerStore.getTransactionsByIdempotencyKey(
-        idempotencyKey,
-      );
-    if (existingTxs.length > 0) {
-      const existingTx = existingTxs[0]!;
-      // Look up proof using the proofId stored on the transaction (if present)
-      // or fall back to the deterministic proof ID pattern for backward compatibility
-      const txWithProofId = existingTx as LedgerTransaction & {
-        proofId?: string;
-      };
-      const proofId = txWithProofId.proofId ?? `proof-${existingTx.txId}`;
-      const existingProof = await this.ctx.ledgerStore.getBaseProof(proofId);
-      if (existingProof) {
-        return {
-          transaction: existingTx,
-          baseProof: existingProof,
-          isDuplicate: true,
-        };
-      }
-      // Transaction exists but proof not found - refuse to create duplicate
-      throw new Error(
-        `Idempotency violation: transaction with key "${idempotencyKey}" already exists (txId: ${existingTx.txId}), but proof could not be found. Refusing to create duplicate.`,
-      );
-    }
-
-    // Validate transaction
-    await this.validateTransaction(options);
-
-    // Create transaction payload for signing
-    const payload: TransactionPayload = {
+    // Snapshot data before awaiting storage or proof generation.
+    const payload = structuredClone(options.payload);
+    const signature = Uint8Array.from(options.signature);
+    const {
       txId,
-      type: options.type,
-      fromAccountId: options.fromAccountId ?? null,
-      toAccountId: options.toAccountId ?? null,
-      assetType: options.assetType,
-      amount: options.amount.toString(),
+      type,
+      fromAccountId,
+      toAccountId,
       idempotencyKey,
-      createdAt: now,
+      assetType,
+      createdAt,
+      expiresAt,
+    } = payload;
+    if (
+      !txId ||
+      !idempotencyKey ||
+      payload.ledgerId !== this.ledgerId ||
+      !Number.isSafeInteger(createdAt) ||
+      !Number.isSafeInteger(expiresAt) ||
+      expiresAt <= createdAt ||
+      typeof payload.amount !== "string" ||
+      !/^[1-9][0-9]*$/.test(payload.amount) ||
+      !payload.metadata ||
+      typeof payload.metadata !== "object" ||
+      Array.isArray(payload.metadata) ||
+      Object.values(payload.metadata).some((v) => typeof v !== "string")
+    )
+      throw new Error("Invalid signed transaction fields");
+    const validAccounts =
+      type === "deposit"
+        ? fromAccountId === null && !!toAccountId
+        : type === "withdrawal"
+          ? !!fromAccountId && toAccountId === null
+          : type === "transfer" &&
+            !!fromAccountId &&
+            !!toAccountId &&
+            fromAccountId !== toAccountId;
+    if (!validAccounts)
+      throw new Error("Invalid accounts for transaction type");
+
+    const source = fromAccountId
+      ? await this.ctx.ledgerStore.getAccount(fromAccountId)
+      : null;
+    const target = toAccountId
+      ? await this.ctx.ledgerStore.getAccount(toAccountId)
+      : null;
+    if (
+      (fromAccountId &&
+        (!source || !source.isActive || source.assetType !== assetType)) ||
+      (toAccountId &&
+        (!target || !target.isActive || target.assetType !== assetType))
+    )
+      throw new Error("Invalid or inactive transaction account");
+    const key =
+      type === "deposit" ? this.#fundingKey : source?.spendingPublicKey;
+    if (
+      !key ||
+      !this.ctx.transactionSigning.verifyPayload(
+        payload,
+        signature,
+        Buffer.from(key, "base64"),
+      )
+    )
+      throw new Error("Account authorization refused");
+    const digest = createHash("sha256")
+      .update(this.ctx.transactionSigning.serializePayload(payload))
+      .digest("hex");
+    const duplicate = async (): Promise<
+      SubmitTransactionResult | undefined
+    > => {
+      const [existing] =
+        await this.ctx.ledgerStore.getTransactionsByIdempotencyKey(
+          idempotencyKey,
+        );
+      if (!existing) return undefined;
+      if (existing.authorizationDigest !== digest || !existing.proofId)
+        throw new Error("Idempotency key belongs to a different transaction");
+      const proof = await this.ctx.ledgerStore.getBaseProof(existing.proofId);
+      if (!proof) throw new Error("Stored transaction has no proof");
+      return { transaction: existing, baseProof: proof, isDuplicate: true };
     };
-
-    // Sign with ML-DSA-65
-    const signature = this.ctx.transactionSigning.signPayload(
-      payload,
-      options.signerSecretKey,
-    );
-    const publicKeyHash = this.ctx.dilithium.hashPublicKey(
-      options.signerPublicKey,
-    );
-
-    // Create transaction record
+    const replay = await duplicate();
+    if (replay) return replay;
+    const now = this.ctx.clock.now();
+    if (createdAt > now || now >= expiresAt)
+      throw new Error("Transaction outside validity window");
+    const amount = BigInt(payload.amount);
+    if (source && source.balance < amount)
+      throw new Error("Insufficient balance");
     const transaction: LedgerTransaction = {
       txId,
-      type: options.type,
-      fromAccountId: options.fromAccountId ?? null,
-      toAccountId: options.toAccountId ?? null,
-      assetType: options.assetType,
-      amount: options.amount,
+      type,
+      fromAccountId,
+      toAccountId,
       idempotencyKey,
-      mlDsaSignature: signature,
-      mlDsaPublicKeyHash: publicKeyHash,
-      status: "pending",
-      metadata: options.metadata ?? {},
-      createdAt: now,
+      assetType,
+      amount,
+      createdAt,
       updatedAt: now,
-    };
-
-    // Save transaction
-    await this.ctx.ledgerStore.appendTransaction(transaction);
-
-    // Compute state transition
-    const preStateRoot = this.currentStateRoot.toString().replace("0x", "");
-    await this.applyTransaction(transaction);
-    const postStateRoot = this.currentStateRoot.toString().replace("0x", "");
-
-    // Generate base STARK proof
-    const baseProof = await this.ctx.starkProver.generateBaseProof(
-      transaction,
-      preStateRoot,
-      postStateRoot,
-    );
-
-    // Save base proof
-    await this.ctx.ledgerStore.saveBaseProof(baseProof);
-
-    // Update transaction status
-    await this.ctx.ledgerStore.updateTransactionStatus(txId, "proved");
-
-    // Create updated transaction with correct status for return/events
-    const provedTransaction: LedgerTransaction = {
-      ...transaction,
+      expiresAt,
       status: "proved",
-      updatedAt: this.ctx.clock.now(),
+      mlDsaSignature: signature,
+      mlDsaPublicKeyHash: this.ctx.dilithium.hashPublicKey(
+        Buffer.from(key, "base64"),
+      ),
+      metadata: payload.metadata,
+      authorizationDigest: digest,
     };
-
-    // Log audit record
+    const before = this.getCurrentStateRoot();
+    const after = before.hash(Buffer.from(digest, "hex"));
+    const proof = await this.ctx.starkProver.generateBaseProof(
+      transaction,
+      before.value,
+      after.value,
+    );
+    if (this.ctx.clock.now() >= expiresAt)
+      throw new Error("Transaction expired before posting");
+    const proved = { ...transaction, proofId: proof.proofId };
+    const committed = await this.ctx.ledgerStore.commitPosting(
+      proved,
+      proof,
+      before.value,
+      after.value,
+    );
+    if (!committed) {
+      const concurrent = await duplicate();
+      if (concurrent) return concurrent;
+      throw new Error(
+        "Ledger changed during proof generation; retry the signed transaction",
+      );
+    }
     await this.ctx.auditLog.append({
       eventType: "transaction_submitted",
       entityId: txId,
       entityType: "transaction",
-      actor: publicKeyHash,
+      actor: transaction.mlDsaPublicKeyHash,
       timestamp: now,
       data: {
-        type: options.type,
-        assetType: options.assetType,
-        amount: options.amount.toString(),
-        preStateRoot,
-        postStateRoot,
+        type,
+        assetType,
+        amount: payload.amount,
+        preStateRoot: before.value,
+        postStateRoot: after.value,
       },
     });
-
-    // Emit event with updated transaction
-    this.ctx.events.emit({
-      type: "transaction:submitted",
-      tx: provedTransaction,
-    });
-    this.ctx.events.emit({ type: "proof:base:generated", proof: baseProof });
-
-    return {
-      transaction: provedTransaction,
-      baseProof,
-      isDuplicate: false,
-    };
+    this.ctx.events.emit({ type: "transaction:submitted", tx: proved });
+    this.ctx.events.emit({ type: "proof:base:generated", proof });
+    return { transaction: proved, baseProof: proof, isDuplicate: false };
   }
 
   /**
@@ -331,179 +327,6 @@ export class LedgerService {
    * Get the current state root.
    */
   getCurrentStateRoot(): StateRoot {
-    return this.currentStateRoot;
+    return StateRoot.fromHex(this.ctx.ledgerStore.getStateRoot());
   }
-
-  // ─────────────────────────────────────────────────────────────────────────
-  // Private Helpers
-  // ─────────────────────────────────────────────────────────────────────────
-
-  private async validateTransaction(
-    options: SubmitTransactionOptions,
-  ): Promise<void> {
-    // Validate based on transaction type
-    switch (options.type) {
-      case "deposit":
-        if (!options.toAccountId) {
-          throw new Error("Deposit requires toAccountId");
-        }
-        await this.validateAccountExists(
-          options.toAccountId,
-          options.assetType,
-        );
-        break;
-
-      case "withdrawal":
-        if (!options.fromAccountId) {
-          throw new Error("Withdrawal requires fromAccountId");
-        }
-        await this.validateAccountExists(
-          options.fromAccountId,
-          options.assetType,
-        );
-        await this.validateSufficientBalance(
-          options.fromAccountId,
-          options.amount,
-        );
-        break;
-
-      case "transfer":
-        if (!options.fromAccountId || !options.toAccountId) {
-          throw new Error(
-            "Transfer requires both fromAccountId and toAccountId",
-          );
-        }
-        await this.validateAccountExists(
-          options.fromAccountId,
-          options.assetType,
-        );
-        await this.validateAccountExists(
-          options.toAccountId,
-          options.assetType,
-        );
-        await this.validateSufficientBalance(
-          options.fromAccountId,
-          options.amount,
-        );
-        break;
-    }
-
-    // Validate amount is positive
-    if (options.amount <= 0n) {
-      throw new Error("Amount must be positive");
-    }
-
-    // Verify signature is valid
-    const payload: TransactionPayload = {
-      txId: "validation-check",
-      type: options.type,
-      fromAccountId: options.fromAccountId ?? null,
-      toAccountId: options.toAccountId ?? null,
-      assetType: options.assetType,
-      amount: options.amount.toString(),
-      idempotencyKey: "validation-check",
-      createdAt: this.ctx.clock.now(),
-    };
-
-    const testSignature = this.ctx.transactionSigning.signPayload(
-      payload,
-      options.signerSecretKey,
-    );
-    const isValid = this.ctx.transactionSigning.verifyPayload(
-      payload,
-      testSignature,
-      options.signerPublicKey,
-    );
-
-    if (!isValid) {
-      throw new Error("Invalid signature");
-    }
-  }
-
-  private async validateAccountExists(
-    accountId: string,
-    expectedAssetType: AssetType,
-  ): Promise<void> {
-    const account = await this.ctx.ledgerStore.getAccount(accountId);
-    if (!account) {
-      throw new Error(`Account ${accountId} not found`);
-    }
-    if (account.assetType !== expectedAssetType) {
-      throw new Error(
-        `Account ${accountId} has asset type ${account.assetType}, expected ${expectedAssetType}`,
-      );
-    }
-    if (!account.isActive) {
-      throw new Error(`Account ${accountId} is not active`);
-    }
-  }
-
-  private async validateSufficientBalance(
-    accountId: string,
-    amount: bigint,
-  ): Promise<void> {
-    const account = await this.ctx.ledgerStore.getAccount(accountId);
-    if (!account) {
-      throw new Error(`Account ${accountId} not found`);
-    }
-    if (account.balance < amount) {
-      throw new Error(`Insufficient balance: ${account.balance} < ${amount}`);
-    }
-  }
-
-  private async applyTransaction(tx: LedgerTransaction): Promise<void> {
-    // First, advance the state root to reflect the new transaction
-    this.currentStateRoot = this.currentStateRoot.hash(
-      new TextEncoder().encode(serializeWithBigInt(tx)),
-    );
-
-    // Use the post-transaction state root for account updates
-    const postTxStateRoot = this.currentStateRoot.toString().replace("0x", "");
-
-    switch (tx.type) {
-      case "deposit":
-        if (tx.toAccountId) {
-          await this.ctx.ledgerStore.updateAccountBalance(
-            tx.toAccountId,
-            tx.amount,
-            postTxStateRoot,
-          );
-        }
-        break;
-
-      case "withdrawal":
-        if (tx.fromAccountId) {
-          await this.ctx.ledgerStore.updateAccountBalance(
-            tx.fromAccountId,
-            -tx.amount,
-            postTxStateRoot,
-          );
-        }
-        break;
-
-      case "transfer":
-        if (tx.fromAccountId && tx.toAccountId) {
-          await this.ctx.ledgerStore.updateAccountBalance(
-            tx.fromAccountId,
-            -tx.amount,
-            postTxStateRoot,
-          );
-          await this.ctx.ledgerStore.updateAccountBalance(
-            tx.toAccountId,
-            tx.amount,
-            postTxStateRoot,
-          );
-        }
-        break;
-    }
-  }
-}
-
-/**
- * Serialize an object to JSON, converting BigInt values to strings.
- */
-function serializeWithBigInt(obj: unknown): string {
-  return JSON.stringify(obj, (_key, value: unknown) =>
-    typeof value === "bigint" ? value.toString() : value,
-  );
 }

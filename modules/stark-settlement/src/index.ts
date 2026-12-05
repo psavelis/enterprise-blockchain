@@ -30,14 +30,8 @@
  * const aggregator = new AggregatorService(ctx);
  * const settler = new SettlementService(ctx);
  *
- * // Submit a transaction
- * const tx = await ledger.submitTransaction({
- *   type: "transfer",
- *   fromAccountId: "alice",
- *   toAccountId: "bob",
- *   assetType: "SOL",
- *   amount: 1000000000n, // 1 SOL in lamports
- * });
+ * // Have the enrolled account owner sign ctx.transactionSigning.serializePayload(payload).
+ * const tx = await ledger.submitTransaction({payload, signature});
  *
  * // Generate proofs and settle
  * const blockProof = await aggregator.processToBlockProof();

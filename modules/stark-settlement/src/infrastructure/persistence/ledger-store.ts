@@ -9,6 +9,7 @@
 
 /* eslint-disable @typescript-eslint/require-await */
 
+import { StateRoot } from "../../domain/value-objects";
 import type {
   AssetType,
   MirrorAccount,
@@ -23,6 +24,55 @@ import type { LedgerPersistencePort } from "../../domain/ports";
  * In-memory implementation of the ledger persistence port.
  */
 export class InMemoryLedgerStore implements LedgerPersistencePort {
+  private stateRoot = StateRoot.genesis();
+  getStateRoot(): string {
+    return this.stateRoot.value;
+  }
+
+  async commitPosting(
+    tx: LedgerTransaction,
+    proof: BaseProof,
+    before: string,
+    after: string,
+  ): Promise<boolean> {
+    if (
+      this.stateRoot.value !== before ||
+      this.transactionsByIdempotencyKey.has(tx.idempotencyKey)
+    )
+      return false;
+    if (this.transactions.has(tx.txId) || this.baseProofs.has(proof.proofId))
+      throw new Error("Transaction or proof ID already used");
+    const nextRoot = StateRoot.fromHex(after);
+    const accounts: MirrorAccount[] = [];
+    for (const [id, delta] of [
+      [tx.fromAccountId, -tx.amount],
+      [tx.toAccountId, tx.amount],
+    ] as const) {
+      if (!id) continue;
+      const account = this.accounts.get(id);
+      if (
+        !account ||
+        !account.isActive ||
+        account.assetType !== tx.assetType ||
+        account.balance + delta < 0n
+      )
+        throw new Error("Invalid account at posting");
+      accounts.push({
+        ...account,
+        balance: account.balance + delta,
+        lastProofRoot: after,
+        updatedAt: tx.updatedAt,
+      });
+    }
+    for (const account of accounts)
+      this.accounts.set(account.id, Object.freeze(account));
+    this.transactions.set(tx.txId, structuredClone(tx));
+    this.transactionsByIdempotencyKey.set(tx.idempotencyKey, [tx.txId]);
+    this.baseProofs.set(proof.proofId, structuredClone(proof));
+    this.stateRoot = nextRoot;
+    return true;
+  }
+
   private readonly accounts = new Map<string, MirrorAccount>();
   private readonly accountsByAddress = new Map<string, string>(); // address:asset -> accountId
   private readonly transactions = new Map<string, LedgerTransaction>();
@@ -47,7 +97,20 @@ export class InMemoryLedgerStore implements LedgerPersistencePort {
       );
     }
 
-    this.accounts.set(account.id, account);
+    this.accounts.set(
+      account.id,
+      Object.freeze({
+        ...account,
+        metadata: Object.freeze({ ...account.metadata }),
+      }),
+    );
+    this.stateRoot = this.stateRoot.hash(
+      Buffer.from(
+        JSON.stringify(account, (_k, v: unknown) =>
+          typeof v === "bigint" ? v.toString() : v,
+        ),
+      ),
+    );
     this.accountsByAddress.set(addressKey, account.id);
   }
 
@@ -89,7 +152,7 @@ export class InMemoryLedgerStore implements LedgerPersistencePort {
       updatedAt: Date.now(),
     };
 
-    this.accounts.set(accountId, updatedAccount);
+    this.accounts.set(accountId, Object.freeze(updatedAccount));
   }
 
   async getAccountsByAssetType(
@@ -123,7 +186,7 @@ export class InMemoryLedgerStore implements LedgerPersistencePort {
   }
 
   async getTransaction(txId: string): Promise<LedgerTransaction | null> {
-    return this.transactions.get(txId) ?? null;
+    return structuredClone(this.transactions.get(txId) ?? null);
   }
 
   async getTransactionsByIdempotencyKey(
@@ -133,7 +196,7 @@ export class InMemoryLedgerStore implements LedgerPersistencePort {
     const transactions: LedgerTransaction[] = [];
     for (const txId of txIds) {
       const tx = this.transactions.get(txId);
-      if (tx) transactions.push(tx);
+      if (tx) transactions.push(structuredClone(tx));
     }
     return transactions;
   }
@@ -182,7 +245,7 @@ export class InMemoryLedgerStore implements LedgerPersistencePort {
   }
 
   async getBaseProof(proofId: string): Promise<BaseProof | null> {
-    return this.baseProofs.get(proofId) ?? null;
+    return structuredClone(this.baseProofs.get(proofId) ?? null);
   }
 
   async getUnaggregatedBaseProofs(
@@ -306,6 +369,7 @@ export class InMemoryLedgerStore implements LedgerPersistencePort {
    * Clear all data (for testing).
    */
   clear(): void {
+    this.stateRoot = StateRoot.genesis();
     this.accounts.clear();
     this.accountsByAddress.clear();
     this.transactions.clear();
