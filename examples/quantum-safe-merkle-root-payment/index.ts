@@ -39,8 +39,10 @@
  * Run: npm run example:quantum-safe-merkle-root-payment
  */
 
+import assert from "node:assert/strict";
 import {
   MerkleTree,
+  encodeSpendMessage,
   createP2MROutput,
   createSingleSigLeaf,
   createTimelockLeaf,
@@ -161,9 +163,14 @@ indent(
 section("Phase 3 — Spending via Primary Path");
 
 // Build spend message (in production: transaction hash)
-const spendMessage = new TextEncoder().encode(
-  `P2MR_SPEND:${output.outputId}:recipient-address:${Date.now()}`,
-);
+const spendMessage = encodeSpendMessage({
+  domain: "31".repeat(32),
+  outputId: output.outputId,
+  merkleRoot: output.merkleRoot,
+  leafHash: tree.leafHashes[0]!,
+  recipient: "12".repeat(20),
+  value: output.value,
+});
 indent(`Spend message: ${spendMessage.length} bytes`);
 
 // Sign with ML-DSA-65
@@ -307,9 +314,14 @@ const { output: timelockOutput, tree: timelockTree } = createP2MROutput({
 });
 outputStore.add(timelockOutput);
 
-const timelockMessage = new TextEncoder().encode(
-  `P2MR_SPEND:${timelockOutput.outputId}:recipient:${Date.now()}`,
-);
+const timelockMessage = encodeSpendMessage({
+  domain: "31".repeat(32),
+  outputId: timelockOutput.outputId,
+  merkleRoot: timelockOutput.merkleRoot,
+  leafHash: timelockTree.leafHashes[0]!,
+  recipient: "12".repeat(20),
+  value: timelockOutput.value,
+});
 const timelockSig = dsaSigner.sign(
   timelockMessage,
   backupKeys.secretKey,
@@ -342,6 +354,12 @@ if (timelockResult.valid) {
 // ===========================================================================
 // Summary
 // ===========================================================================
+
+assert.equal(wrongKeyResult.valid, false);
+assert.equal(tamperedSigResult.valid, false);
+assert.equal(invalidProofResult, false);
+assert.equal(doubleSpendRejected, true);
+assert.equal(timelockResult.valid, true);
 
 section("Summary");
 indent("✓ Phase 1  Key ceremony complete — ML-DSA-65 key pairs generated");
