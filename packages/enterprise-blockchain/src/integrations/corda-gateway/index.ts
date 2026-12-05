@@ -1,3 +1,7 @@
+import {
+  ledgerPaymentProfile,
+  requireLedgerTransport,
+} from "../shared/payment-transport.js";
 import { getNumberEnv, getRequiredEnv } from "../shared/env.js";
 import {
   CircuitBreaker,
@@ -33,6 +37,7 @@ export class CordaProfileFactory implements ICordaProfileFactory {
     env: NodeJS.ProcessEnv = process.env,
   ): CordaGatewayProfile {
     return {
+      ...ledgerPaymentProfile(env.PAYMENT_PROFILE),
       baseUrl: getRequiredEnv("CORDA_GATEWAY_BASE_URL", env),
       network: getRequiredEnv("CORDA_GATEWAY_NETWORK", env),
       bearerToken: getRequiredEnv("CORDA_GATEWAY_TOKEN", env),
@@ -51,6 +56,7 @@ export class CordaRequestBuilder implements ICordaRequestBuilder {
     payload: ProviderClearancePayload,
   ): CordaGatewayRequest {
     return {
+      ...ledgerPaymentProfile(profile.paymentProfile),
       method: "POST",
       url: `${profile.baseUrl}/api/v1/networks/${profile.network}/flows/IssueProviderClearanceFlow`,
       headers: {
@@ -203,6 +209,11 @@ export class CordaFlowInvoker implements ICordaFlowInvoker {
       span.setAttribute("corda.method", request.method);
       span.setAttribute("corda.timeout_ms", request.timeoutMs);
 
+      requireLedgerTransport(
+        request.paymentProfile,
+        "Corda",
+        "the fetch dispatcher and Corda REST gateway TLS provider",
+      );
       // Validate URL before making the request (SSRF protection)
       // This performs DNS resolution to prevent DNS rebinding attacks
       const validatedUrl = await validateGatewayUrl(request.url);

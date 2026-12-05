@@ -49,3 +49,26 @@ export function createPaymentTransportServer(
     },
   );
 }
+
+export function ledgerPaymentProfile(value: string | undefined): {
+  paymentProfile?: "commercial" | "cnsa-2.0";
+} {
+  if (value === undefined) return {};
+  if (value === "commercial" || value === "cnsa-2.0")
+    return { paymentProfile: value };
+  throw new Error("Unknown ledger payment profile");
+}
+
+export function requireLedgerTransport(
+  value: string | undefined,
+  ledger: string,
+  dependency: string,
+): void {
+  if (ledgerPaymentProfile(value).paymentProfile === "cnsa-2.0")
+    throw new Error(
+      ledger +
+        " strict payment connection refused: " +
+        dependency +
+        " must enforce MLKEM1024 mTLS and current certificate status on each hop",
+    );
+}
