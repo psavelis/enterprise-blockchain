@@ -1,3 +1,4 @@
+.graph-saber/
 ci-results/
 contracts/**/*.json
 contracts/solidity/lib/
