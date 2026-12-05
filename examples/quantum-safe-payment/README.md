@@ -23,3 +23,19 @@ The local harness runs three signer processes on one machine using distinct mode
 Committee ledger refused two approvals and a mismatched beneficiary; balances unchanged
 Three enrolled officers approved. One posting, identical retry receipt: <SHA-256>
 ```
+
+## Opt in to the CNSA 2.0 parameter reference
+
+Run with Node.js 24.18 or later for the complete local exercise.
+
+    npm run example:quantum-safe-payment -- --profile=cnsa-2.0
+    npm run example:cnsa-payment-tls
+    npm run example:cnsa-payment-release
+
+The first command selects standalone ML-KEM-1024, pure ML-DSA-87, AES-256-GCM, HKDF-SHA-384 and SHA-384 order and receipt digests. The existing command defaults to the commercial profile. A versioned envelope binds the selected suite, both bank identities, the payment reference, both enrolled key handles and the KEM ciphertext to AEAD and the instruction signature. The receiver selects the policy independently, then opens and verifies the instruction before requesting three ML-DSA-87 approvals. The SQLite ledger enforces the enrolled roster, profile, expiry and nonce. The SDK exposes these controls through the `@psavelis/enterprise-blockchain/mpc` export.
+
+The TLS command requires an OpenSSL CLI with standalone MLKEM1024 and mldsa87 in TLS 1.3. Set PAYMENT_OPENSSL to its absolute path when needed. It negotiates TLS_AES_256_GCM_SHA384 between loopback endpoints with ML-DSA-87 mutual authentication. The test checks certificate issuance, leaf rollover, revocation, expiry and recovery under a replacement root. The commercial transport command continues to use X25519MLKEM768 and P-256 credentials. [RFC 10024](https://www.rfc-editor.org/rfc/rfc10024.html) · [CNSA TLS draft revision 06](https://datatracker.ietf.org/doc/draft-becker-cnsa2-tls-profile/06/)
+
+The release command requires a committed integration revision. The local signer signs a SHA-384 manifest of the packed SDK and an independently configured verifier checks the detached ML-DSA-87 signature and artifact bytes before installation. It then runs the existing primitive interop checks and both payment profiles from an isolated npm consumer. Supply a new directory after `--` to retain the tarball, signed manifest and public trust material.
+
+The exercise uses synthetic data, software test keys and loopback traffic. The payment envelope uses the recipient's enrolled key for store-and-forward. Retain archived payment ciphertext only as long as required and assess the impact of subsequent loss of the recipient key separately from ephemeral TLS key establishment. Actual partner, gateway and ledger links require their own evidence.

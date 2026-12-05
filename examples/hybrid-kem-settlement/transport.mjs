@@ -1,3 +1,4 @@
+import { X509Certificate } from "node:crypto";
 import assert from "node:assert/strict";
 import { execFile, execFileSync } from "node:child_process";
 import { once } from "node:events";
@@ -122,6 +123,17 @@ try {
   issue("sender", sender, "clientAuth");
   issue("rotated", sender, "clientAuth");
   issue("other", "other-bank.test", "clientAuth");
+  for (const name of ["root", "receiver", "sender", "rotated"]) {
+    const certificate = new X509Certificate(
+      readFileSync(join(directory, name + ".pem")),
+    );
+    assert.equal(certificate.publicKey.asymmetricKeyType, "ec");
+    assert.equal(
+      certificate.publicKey.asymmetricKeyDetails?.namedCurve,
+      "prime256v1",
+    );
+    console.log(name, certificate.subject, "P-256", certificate.fingerprint256);
+  }
   let receipts = 0;
   server = createPaymentTransportServer(
     {

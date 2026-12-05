@@ -1,6 +1,12 @@
 import { createHash } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { MlDsaSigner } from "./dsa.js";
+import {
+  CNSA_PAYMENT,
+  paymentProfile,
+  paymentSigningKeySize,
+  type PaymentProfile,
+} from "./payment-profile.js";
 
 export interface PaymentOrder {
   instructionHash: string;
@@ -20,9 +26,15 @@ export interface Approval {
   signature: string;
 }
 
-export function paymentOrderBytes(order: PaymentOrder): Buffer {
+export function paymentOrderBytes(
+  order: PaymentOrder,
+  profile: PaymentProfile = "commercial",
+): Buffer {
+  const config = paymentProfile(profile);
+  const strict = config === CNSA_PAYMENT;
+  const hash = strict ? /^[a-f0-9]{96}$/ : /^[a-f0-9]{64}$/;
   if (
-    !/^[a-f0-9]{64}$/.test(order.instructionHash) ||
+    !hash.test(order.instructionHash) ||
     !order.source ||
     !order.beneficiary ||
     order.source === order.beneficiary ||
@@ -35,7 +47,16 @@ export function paymentOrderBytes(order: PaymentOrder): Buffer {
     throw new Error("Invalid payment order");
   return Buffer.from(
     JSON.stringify([
-      "payment-approval/v1",
+      ...(strict
+        ? [
+            "payment-approval/v2",
+            config.name,
+            config.signature,
+            config.encapsulation,
+            config.cipher,
+            config.digest,
+          ]
+        : ["payment-approval/v1"]),
       order.instructionHash,
       order.source,
       order.beneficiary,
@@ -55,6 +76,7 @@ export class CommitteeLedger {
     file: string,
     roster: readonly Officer[],
     private readonly now = Date.now,
+    readonly profile: PaymentProfile = "commercial",
   ) {
     this.#roster = roster
       .map((o) => ({
@@ -62,10 +84,11 @@ export class CommitteeLedger {
         publicKey: Buffer.from(o.publicKey, "base64").toString("base64"),
       }))
       .sort((a, b) => a.id.localeCompare(b.id));
+    const keySize = paymentSigningKeySize(profile);
     if (
       roster.length !== 3 ||
       this.#roster.some(
-        (o) => !o.id || Buffer.from(o.publicKey, "base64").length !== 1952,
+        (o) => !o.id || Buffer.from(o.publicKey, "base64").length !== keySize,
       ) ||
       new Set(this.#roster.map((o) => o.id)).size !== 3 ||
       new Set(this.#roster.map((o) => o.publicKey)).size !== 3
@@ -77,7 +100,9 @@ export class CommitteeLedger {
         CREATE TABLE IF NOT EXISTS policy(id INTEGER PRIMARY KEY CHECK(id=1), roster TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS accounts(id TEXT PRIMARY KEY, cents INTEGER NOT NULL CHECK(cents>=0));
         CREATE TABLE IF NOT EXISTS postings(nonce TEXT PRIMARY KEY, receipt TEXT NOT NULL, instruction TEXT NOT NULL, approvals TEXT NOT NULL);`);
-      const policy = JSON.stringify(this.#roster);
+      const policy = JSON.stringify(
+        profile === "commercial" ? this.#roster : [profile, this.#roster],
+      );
       this.#db
         .prepare("INSERT INTO policy VALUES (1, ?) ON CONFLICT(id) DO NOTHING")
         .run(policy);
@@ -105,8 +130,9 @@ export class CommitteeLedger {
     return Number(account.cents);
   }
   settle(order: PaymentOrder, approvals: readonly Approval[]): string {
-    const bytes = paymentOrderBytes(order);
-    const receipt = createHash("sha256").update(bytes).digest("hex");
+    const config = paymentProfile(this.profile);
+    const bytes = paymentOrderBytes(order, this.profile);
+    const receipt = createHash(config.digest).update(bytes).digest("hex");
     if (approvals.length !== 3) throw new Error("Three approvals required");
     for (const member of this.#roster) {
       const approval = approvals.find((a) => a.officer === member.id);
@@ -116,7 +142,7 @@ export class CommitteeLedger {
           bytes,
           Buffer.from(approval.signature, "base64"),
           Buffer.from(member.publicKey, "base64"),
-          "ml-dsa-65",
+          config.signature,
         )
       )
         throw new Error("Officer approval refused");
