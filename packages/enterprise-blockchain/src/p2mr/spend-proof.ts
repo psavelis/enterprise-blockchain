@@ -404,12 +404,6 @@ function validateWitnessStructure(
           reason: "timelock requires exactly 1 public key and 1 signature",
         };
       }
-      if (typeof witness.timestamp !== "number") {
-        return {
-          valid: false,
-          reason: "timelock requires a timestamp in the witness",
-        };
-      }
       break;
 
     case "multisig-ml-dsa": {

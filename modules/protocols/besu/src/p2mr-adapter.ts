@@ -14,7 +14,6 @@
 
 import {
   Contract,
-  getBytes,
   type ContractRunner,
   type TransactionResponse,
 } from "ethers";
@@ -26,7 +25,9 @@ import type {
   P2MROutputStatus,
 } from "../../src/p2mr-port";
 import type { SpendProof, MerkleProofNode } from "../../../p2mr/src/types";
-import { interpretScript, hashScriptLeaf } from "../../../p2mr/src/index";
+import type { SpendAuthority } from "./p2mr-authority";
+export { BesuSpendAuthority } from "./p2mr-authority";
+import { hashScriptLeaf } from "../../../p2mr/src/index";
 
 // ---------------------------------------------------------------------------
 // Contract Result Types (ethers.js returns dynamic types)
@@ -56,7 +57,7 @@ const P2MR_REGISTRY_ABI = [
   // Write functions
   "function createOutputV2(bytes32 merkleRoot, bytes32 metadataHash) external payable returns (bytes32 outputId)",
   "function createOutputWithIdV2(bytes32 outputId, bytes32 merkleRoot, bytes32 metadataHash) external payable",
-  "function spendV2(bytes32 outputId, bytes32 leafHash, bytes32[] calldata merkleProof, uint256 proofPositions, address payable recipient) external",
+  "function spendV2(bytes32 outputId, bytes32 leafHash, bytes32[] calldata merkleProof, uint256 proofPositions, address payable recipient,uint64 expiresAt,bytes decision) external",
 
   "function spendMessageV2(bytes32 outputId, bytes32 leafHash, address recipient) view returns (bytes)",
 
@@ -90,7 +91,11 @@ export class BesuP2MRAdapter implements IP2MRProtocolAdapter {
    * @param signer - Ethers signer for transaction submission.
    * @param config - Adapter configuration including contract address.
    */
-  constructor(signer: ContractRunner, config: P2MRProtocolConfig) {
+  constructor(
+    signer: ContractRunner,
+    config: P2MRProtocolConfig,
+    private readonly authority?: SpendAuthority,
+  ) {
     if (!config.contractAddress) {
       throw new Error("P2MR contract address required for Besu adapter");
     }
@@ -218,26 +223,8 @@ export class BesuP2MRAdapter implements IP2MRProtocolAdapter {
    */
   async spend(proof: SpendProof, recipient: string): Promise<P2MRSpendResult> {
     const leafHash = hashScriptLeaf(proof.revealedLeaf);
-    const messageHash = getBytes(
-      String(
-        await this.#contract.getFunction("spendMessageV2")(
-          this.#toBytes32(proof.outputId),
-          this.#toBytes32(leafHash),
-          recipient,
-        ),
-      ),
-    );
-
-    const scriptResult = interpretScript({
-      leaf: proof.revealedLeaf,
-      witness: proof.witness,
-      message: messageHash,
-      currentTime: Date.now(),
-    });
-
-    if (!scriptResult.valid) {
-      throw new Error(`Script verification failed: ${scriptResult.reason}`);
-    }
+    if (!this.authority) throw new Error("Spend verifier unavailable");
+    const decision = await this.authority.authorize(proof, recipient);
 
     // Prepare the ordered path for the registry.
     const { proofHashes, proofPositions } = this.#encodeMerkleProof(
@@ -251,6 +238,8 @@ export class BesuP2MRAdapter implements IP2MRProtocolAdapter {
       proofHashes,
       proofPositions,
       recipient,
+      decision.expiresAt,
+      decision.signature,
     )) as TransactionResponse;
 
     const receipt = await tx.wait();
