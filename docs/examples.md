@@ -54,6 +54,8 @@ See the [packed SDK interoperability example](../examples/kyber-kem-key-exchange
 | ------------------------------- | ----------------------------------------------------------------------------------------------- |
 | `stark-cross-border-settlement` | Recursive STARK proofs with ML-DSA-65 signatures, multi-rail settlement (Solana, Bitcoin, fiat) |
 
+The [payment TLS demo](../examples/hybrid-kem-settlement/README.md#local-authenticated-transport) exercises peer authentication, credential rotation and the negotiated hybrid group.
+
 ## Integration Sketches
 
 | Example                             | SDK                                             |
@@ -98,6 +100,7 @@ npm run example:hsm-envelope-encryption
 npm run example:kyber-kem
 npm run example:pq-sdk-interop
 npm run example:hybrid-kem
+npm run example:payment-tls
 npm run example:quantum-safe-payment
 npm run example:quantum-safe-merkle-root-payment
 # Local EVM and Fabric mock, shared vector and spend authority (Foundry required)
