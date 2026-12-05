@@ -99,8 +99,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@noble/post-quantum": "^0.6.1",
-    "@psavelis/enterprise-blockchain": "file:"
+    "@noble/post-quantum": "^0.7.1"
   },
   "peerDependencies": {
     "@grpc/grpc-js": "^1.14.0",
@@ -114,8 +113,8 @@
     "@opentelemetry/sdk-node": "^0.214.0",
     "@opentelemetry/semantic-conventions": "^1.40.0",
     "ethers": "^6.16.0",
-    "starknet": "^9.4.0",
-    "graphene-pk11": "^2.3.0"
+    "graphene-pk11": "^2.3.0",
+    "starknet": "^9.4.0"
   },
   "peerDependenciesMeta": {
     "@grpc/grpc-js": {

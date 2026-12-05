@@ -1,6 +1,7 @@
 {
   "extends": "./tsconfig.json",
   "compilerOptions": {
-    "noEmit": false
+    "noEmit": false,
+    "tsBuildInfoFile": "./node_modules/.cache/tsconfig.build.tsbuildinfo"
   }
 }
