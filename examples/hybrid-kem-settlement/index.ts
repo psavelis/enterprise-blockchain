@@ -2,25 +2,11 @@
  * Hybrid KEM Settlement — X25519 + ML-KEM-768
  *
  * Scenario: Same Leet Gaming Global Bank → Leet Gaming Settlement Corp FX settlement, but now using
- * a production-grade hybrid KEM instead of ML-KEM alone.
+ * an application-level hybrid KEM for a store-and-forward envelope.
  *
- * During the post-quantum transition period (which the industry is navigating
- * right now), two risks sit in tension:
- *
- *   1. Future quantum threat (CRQC): pure ECDH is eventually vulnerable
- *   2. New PQ algorithms: ML-KEM is newer and has had fewer years of public
- *      cryptanalysis than ECDH (standardised in 1999, ~25 years of scrutiny)
- *
- * A hybrid KEM addresses both by requiring an attacker to break *both*
- * channels simultaneously.  This is the same approach used in:
- *
- *   - Chrome/Chromium X25519Kyber768 (2023–2024 experiment)
- *     https://blog.chromium.org/2023/08/protecting-chrome-traffic-with-hybrid.html
- *   - Cloudflare TLS 1.3 post-quantum deployment
- *   - IETF draft-ietf-tls-hybrid-design
- *     https://datatracker.ietf.org/doc/draft-ietf-tls-hybrid-design/
- *   - Signal Protocol's PQXDH (X25519 + Kyber for forward secrecy)
- *     https://signal.org/docs/specifications/pqxdh/
+ * The separate example:payment-tls command negotiates an authenticated
+ * TLS 1.3 session with the RFC 10024 X25519MLKEM768 group.
+ * https://www.rfc-editor.org/rfc/rfc10024.html
  *
  * Standard: NIST FIPS 203 — https://csrc.nist.gov/pubs/fips/203/final
  *

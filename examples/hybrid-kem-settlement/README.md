@@ -1,69 +1,22 @@
-# Hybrid KEM Settlement Example
+# Hybrid KEM settlement and authenticated transport
 
-## What this is
+The store-and-forward example encrypts a synthetic FX instruction with AES-256-GCM. Its application-specific HKDF combines an ephemeral X25519 exchange with ML-KEM-768 and a long-lived recipient key. Retaining both recipient private keys can expose archived envelopes after compromise. Run `npm run example:hybrid-kem` to exercise the envelope. [FIPS 203](https://csrc.nist.gov/pubs/fips/203/final)
 
-A production-grade cross-border FX settlement key exchange using **Hybrid KEM** — combining X25519 (classical ECDH) with **ML-KEM-768** (NIST FIPS 203 post-quantum). The hybrid pattern is how real systems should be built during the current post-quantum transition period.
+## Local authenticated transport
 
-## Why hybrid instead of pure ML-KEM
+Run `npm run example:payment-tls` with Node 24.18+ linked to OpenSSL 3.5+ and an OpenSSL 3.5+ command-line executable on PATH. Both builds must support X25519MLKEM768. The demo creates an ephemeral test CA, issues one-day P-256 credentials, and connects an OpenSSL client to a Node TLS server on loopback. It sends a synthetic payment reference only. The server checks the certificate chain and the exact client DNS SAN before admitting the request. The client verifies the server chain and DNS name and reports the negotiated group. Both endpoints allow only TLS 1.3 and X25519MLKEM768 for an accepted request. The client presents a second trusted certificate with a new key and serial to demonstrate rotation. A different bank signed by the same CA receives a denial. A client restricted to classical X25519 cannot negotiate. Assertions check both rejections and the final accepted request count. The first credential remains valid until expiry in this overlap-rotation example.
 
-Two risks sit in tension right now:
+The SDK exports the receiving boundary as `createPaymentTransportServer` from `@psavelis/enterprise-blockchain/payment-transport`. Supply the server key and certificate chain, the trusted client CA and the enrolled client DNS name. Its application callback runs only for an authenticated, enrolled client. A runtime without the configured group fails at server creation.
 
-| Risk                                          | Threat source                | Mitigation     |
-| --------------------------------------------- | ---------------------------- | -------------- |
-| Future quantum computers break classical ECDH | Shor's algorithm on a CRQC   | Add ML-KEM-768 |
-| ML-KEM is newer with less public scrutiny     | Unknown future cryptanalysis | Keep X25519    |
+The profile is for engineers evaluating commercial payment links. The selected RFC 10024 group combines X25519 and ML-KEM-768 inside TLS. Certificate authentication in this example uses classical signatures. NSS operators must assess the applicable CNSA 2.0 profile, trust anchors and validated implementations separately. [RFC 10024](https://www.rfc-editor.org/rfc/rfc10024.html) · [NSA December 2 advisory](https://www.nsa.gov/Press-Room/Press-Releases-Statements/Press-Release-View/Article/4662430/nsa-advises-immediate-transition-to-post-quantum-cryptography-to-protect-nation/)
 
-A hybrid KEM is secure as long as **at least one** component remains unbroken. An attacker must simultaneously break both X25519 _and_ ML-KEM to recover the combined key — the "break-both" requirement.
+## Where the ledger connections terminate
 
-## Real-world deployments using this pattern
+| Leg           | Connection and identity                                                                                                                                                                                                                                                                                                     | Evidence still needed for a deployment                                                                                                                      |
+| ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Fabric        | The [gRPC factory](../../modules/integrations/fabric-gateway/src/index.ts) loads the configured TLS root for the peer endpoint, using the configured peer host alias when present. The peer or a terminating gateway presents the server credential. The MSP signer separately signs Fabric proposals.                      | Capture group, TLS version and peer identities at the gateway and on any gateway-to-peer hop. Check peer-to-orderer and inter-organization legs separately. |
+| Besu          | The [ethers factory](../../modules/integrations/besu-client/src/index.ts) connects to the configured JSON-RPC URL. The [local Compose nodes](../../docker-compose.yml) expose HTTP RPC on loopback ports 8545 and 8546. A wallet signs transactions. For HTTPS the RPC listener or configured reverse proxy terminates TLS. | Identify proxy and backend listeners. Verify certificates and group at each protected hop. The local HTTP RPC has no TLS handshake.                         |
+| Corda         | The [REST client](../../modules/integrations/corda-gateway/src/index.ts) requires an HTTPS gateway URL and sends a bearer credential. The HTTPS listener terminates that connection.                                                                                                                                        | Verify the REST ingress, its connection to the worker, and Corda participant links independently.                                                           |
+| Partner banks | Only the two local test endpoints take part in this transport run.                                                                                                                                                                                                                                                          | Obtain each partner's handshake, enforced group policy, credential rotation and rejection evidence.                                                         |
 
-- **Chrome/Chromium** — X25519Kyber768 experiment shipped to stable channel, August 2023  
-  https://blog.chromium.org/2023/08/protecting-chrome-traffic-with-hybrid.html
-- **Cloudflare** — Deployed ML-KEM + X25519 hybrid for TLS 1.3 in 2023
-- **Signal** — PQXDH specification (X25519 + Kyber for post-quantum forward secrecy)  
-  https://signal.org/docs/specifications/pqxdh/
-- **IETF** — draft-ietf-tls-hybrid-design formalises the construction  
-  https://datatracker.ietf.org/doc/draft-ietf-tls-hybrid-design/
-
-## Construction
-
-```
-ikm  = x25519_shared_secret ∥ kyber_shared_secret
-key  = HKDF-SHA256(ikm, salt=0x00…, info="hybrid-kem-v1", length=32)
-```
-
-Both secrets are concatenated _before_ HKDF so neither dominates. A domain-separation label (`hybrid-kem-v1`) prevents the same key material from being reused in a different context.
-
-## Wire format
-
-The sender transmits three items (no secrets):
-
-```
-transmit: [x25519_ephemeral_public_key_der]  ← 44 bytes (SPKI DER for X25519)
-          [kyber_ciphertext]                 ← 1088 bytes (ML-KEM-768)
-          [aes_iv + aes_tag + ciphertext]    ← payload-length dependent
-```
-
-The receiver has their long-term `x25519_private_key` and `kyber_secret_key` and uses them to independently reconstruct the same `combinedKey`.
-
-## Harvest-now, decrypt-later threat
-
-Adversaries today are collecting and storing TLS-encrypted traffic, betting that quantum computers capable of running Shor's algorithm will be available within 10–20 years. Financial records, clinical data, and strategic communications encrypted today could be exposed retroactively.
-
-By switching to a hybrid KEM now:
-
-- Today's ECDH-encrypted channels are protected against recorded quantum decryption
-- ML-KEM's lattice foundation remains unbroken even if a CRQC appears tomorrow
-- If a major ML-KEM cryptanalytic break is published, X25519 still protects the channel
-
-## Run
-
-```bash
-npm run example:hybrid-kem
-```
-
-## ML-KEM standard
-
-NIST FIPS 203 (finalised August 2024): https://csrc.nist.gov/pubs/fips/203/final
-
-See also [docs/architecture/mpc-quantum-resistance.md](../../docs/architecture/mpc-quantum-resistance.md) for the full architecture context.
+The local receipt describes one TLS application request. Settlement and downstream ledger authentication have their own decision points.

@@ -1,0 +1,51 @@
+import type { X509Certificate } from "node:crypto";
+import { createServer, type TLSSocket } from "node:tls";
+
+/** RFC 10024 hybrid group for this commercial payment example. */
+export const PAYMENT_TLS_GROUP = "X25519MLKEM768";
+
+export interface PaymentTransportIdentity {
+  /** PEM server certificate chain, private key and trusted client CA. */
+  cert: Buffer;
+  key: Buffer;
+  ca: Buffer;
+  /** Exact client DNS subjectAltName enrolled for the bank on this link. */
+  peerDnsName: string;
+}
+
+/** Only authenticated, enrolled peers reach the application callback. */
+export function createPaymentTransportServer(
+  identity: PaymentTransportIdentity,
+  accept: (peer: TLSSocket, certificate: X509Certificate) => void,
+) {
+  if (!identity.peerDnsName || identity.peerDnsName.includes("*")) {
+    throw new Error("An exact enrolled peer DNS name is required");
+  }
+  return createServer(
+    {
+      cert: identity.cert,
+      key: identity.key,
+      ca: identity.ca,
+      requestCert: true,
+      rejectUnauthorized: true,
+      minVersion: "TLSv1.3",
+      maxVersion: "TLSv1.3",
+      ecdhCurve: PAYMENT_TLS_GROUP,
+    },
+    (peer) => {
+      const cert = peer.getPeerX509Certificate();
+      if (
+        !peer.authorized ||
+        !cert ||
+        cert.checkHost(identity.peerDnsName, {
+          subject: "never",
+          wildcards: false,
+        }) !== identity.peerDnsName
+      ) {
+        peer.end("DENIED peer identity\n");
+        return;
+      }
+      accept(peer, cert);
+    },
+  );
+}

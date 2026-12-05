@@ -52,7 +52,8 @@
     "example:stark-settlement": "tsx examples/stark-cross-border-settlement/index.ts",
     "example:hsm-pkcs11": "tsx examples/hsm-real-pkcs11/index.ts",
     "sbom": "cyclonedx-npm --output-file sbom.json --output-format JSON",
-    "prepare": "husky"
+    "prepare": "husky",
+    "example:payment-tls": "node --import tsx examples/hybrid-kem-settlement/transport.mjs"
   },
   "dependencies": {
     "@grpc/grpc-js": "^1.14.3",

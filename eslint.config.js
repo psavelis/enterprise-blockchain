@@ -30,6 +30,12 @@ export default tseslint.config(
       },
     },
   },
+  // Standalone Node examples also run outside the TypeScript workspace.
+  {
+    files: ["examples/**/*.mjs"],
+    extends: [tseslint.configs.disableTypeChecked],
+    languageOptions: { globals: globals.node },
+  },
   // node:test registers tests as fire-and-forget top-level calls; awaiting
   // each test() return is not idiomatic and not required by the runner.
   {
