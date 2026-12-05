@@ -81,3 +81,11 @@ The `auditCommitment` from each `KemEncapsulation` is a SHA-256 hex digest of th
 This gives regulators a cryptographic proof that a specific key exchange occurred for a specific settlement, without revealing the shared secret or the decrypted payload.
 
 See [docs/architecture/mpc-quantum-resistance.md](../../docs/architecture/mpc-quantum-resistance.md) for the full architecture context.
+
+## Packed SDK interoperability
+
+Run `npm run example:pq-sdk-interop` from a checkout with dependencies installed, npm registry access and Node 24.18+ with OpenSSL 3.5 PQ support. The command builds and packs the workspace, installs the tarball into a temporary consumer and imports its public MPC export. Each line records one independently checked operation. A mismatch exits with an error.
+
+For the next maintainer release, the SDK dependency range moves from `^0.6.1` to `^0.7.1`. Public wrapper calls and raw key and ciphertext lengths stay compatible. The local check covers all three ML-KEM and all three ML-DSA parameter sets in both directions. The Node requirement above applies to the independent verifier. The repository lockfile records the tested provider versions.
+
+The examples target commercial payment engineers evaluating software implementations of FIPS 203 and FIPS 204. Noble describes its self-audit and the limits of constant-time JavaScript. Side-channel resistance, hardware custody and module validation need independent evidence. The December 2 NSA advisory addresses NSS deployments with their own parameter and assurance requirements. [Provider support policy](https://github.com/paulmillr/noble-post-quantum/blob/main/SECURITY.md) · [Provider assurance](https://github.com/paulmillr/noble-post-quantum#security) · [FIPS 203](https://csrc.nist.gov/pubs/fips/203/final) · [FIPS 204](https://csrc.nist.gov/pubs/fips/204/final) · [NSA advisory](https://www.nsa.gov/Press-Room/Press-Releases-Statements/Press-Release-View/Article/4662430/nsa-advises-immediate-transition-to-post-quantum-cryptography-to-protect-nation/)
