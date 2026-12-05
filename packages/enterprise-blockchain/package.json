@@ -100,7 +100,8 @@
   },
   "dependencies": {
     "@noble/post-quantum": "^0.6.1",
-    "@psavelis/enterprise-blockchain": "file:"
+    "@psavelis/enterprise-blockchain": "file:",
+    "shamir-secret-sharing": "^0.0.4"
   },
   "peerDependencies": {
     "@grpc/grpc-js": "^1.14.0",

@@ -581,3 +581,5 @@ export type {
   QuantumResistantAnchor,
   VaultConfig,
 } from "./quantum.js";
+
+export * from "./recovery.js";

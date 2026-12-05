@@ -27,11 +27,11 @@ Comprehensive index of all runnable examples with module dependencies and key AP
 
 ### MPC & Secret Sharing
 
-| Example                         | Purpose                                                          | Key Modules                                                                            | Must-Preserve                                                 |
-| ------------------------------- | ---------------------------------------------------------------- | -------------------------------------------------------------------------------------- | ------------------------------------------------------------- |
-| `mpc-sealed-bid-auction`        | Sealed-bid auction with hidden bids until reveal                 | `MPCEngine.splitSecret()`, `MPCEngine.compute('sum')`                                  | Commitment verification before compute; no bid revealed early |
-| `mpc-joint-risk-analysis`       | Aggregate risk scores across competitors without exposing inputs | `MPCEngine.registerParty()`, `MPCEngine.compute('threshold')`                          | Threshold check without revealing individual values           |
-| `quantum-resistant-key-sharing` | Shamir SSS with hash-ladder anchoring                            | `QuantumResistantVault.distributeSecret()`, `QuantumResistantVault.createHashLadder()` | Reconstruction returns null if threshold not met              |
+| Example                         | Purpose                                                          | Key Modules                                                        | Must-Preserve                                                 |
+| ------------------------------- | ---------------------------------------------------------------- | ------------------------------------------------------------------ | ------------------------------------------------------------- |
+| `mpc-sealed-bid-auction`        | Sealed-bid auction with hidden bids until reveal                 | `MPCEngine.splitSecret()`, `MPCEngine.compute('sum')`              | Commitment verification before compute; no bid revealed early |
+| `mpc-joint-risk-analysis`       | Aggregate risk scores across competitors without exposing inputs | `MPCEngine.registerParty()`, `MPCEngine.compute('threshold')`      | Threshold check without revealing individual values           |
+| `quantum-resistant-key-sharing` | Recover a document signing key                                   | `createSigningCeremony()`, `certifyDocument()`, `verifyDocument()` | Distinct authenticated shares and a trusted ceremony          |
 
 ### Privacy & Selective Disclosure
 
