@@ -27,9 +27,16 @@ try {
   writeFileSync(policyFile, JSON.stringify(policy, null, 2) + "\n", {
     flag: "wx",
   });
-  pack(directory);
-  signArtifact(directory, privateKey);
+  const built = pack(directory);
+  signArtifact(directory, privateKey, built);
   const stagedDigest = stageOrPromote("stage", directory, policy);
+  stageOrPromote(
+    "install",
+    directory,
+    policy,
+    stagedDigest,
+    join(retained ?? scratch, "deployment"),
+  );
   stageOrPromote("dry-run", directory, policy, stagedDigest);
   if (retained)
     console.log(

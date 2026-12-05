@@ -1,6 +1,6 @@
 # SDK staging and promotion
 
-The Publish Library workflow builds one tarball from the checked-out commit. The signing job reads the package name and version inside the archive and signs a v2 manifest containing the package, version, Git commit, filename, length and SHA-384 digest. The signer is identified by the SHA-384 fingerprint of its ML-DSA-87 SubjectPublicKeyInfo DER bytes. Staging and promotion each verify the detached signature and archive using their own release policy. Promotion also requires the digest output by the successful staging job.
+The Publish Library workflow builds one tarball from the checked-out commit. The build job supplies its commit and SHA-384 digest through job outputs independent of the artifact transfer. The signing job checks both, reads the package name and version inside the archive and signs a v2 manifest containing the package, version, Git commit, filename, length and SHA-384 digest. The signer is identified by the SHA-384 fingerprint of its ML-DSA-87 SubjectPublicKeyInfo DER bytes. Staging and promotion each verify the detached signature and archive using their own release policy. Promotion also requires the digest output by the successful staging job.
 
 ## Provision the release environments
 
@@ -32,8 +32,19 @@ node --test tests/release/sdk-release.test.mjs
 npm run example:cnsa-payment-release -- /tmp/sdk-release-evidence
 ```
 
-The `artifact/` subdirectory holds the tarball, `manifest.json` and `manifest.sig`. Its sibling `local-test-policy.json` contains the public test key and exact approved revision. This policy demonstrates local continuity only. Hosted deployments provision their policies through the protected environment. To independently repeat installation against an operator-enrolled policy, supply `SDK_RELEASE_POLICY` in the installer's process environment and run `node scripts/sdk-release.mjs stage /path/to/artifact` at the approved revision.
+The `artifact/` subdirectory holds the tarball, `manifest.json` and `manifest.sig`. Its sibling `deployment/` holds the installed SDK, operator entry points, lockfile and installed release receipt. The sibling `local-test-policy.json` contains the public test key and exact approved revision. This policy demonstrates local continuity only. Hosted deployments provision their policies through the protected environment. To independently repeat installation against an operator-enrolled policy, supply `SDK_RELEASE_POLICY` in the installer's process environment and run `node scripts/sdk-release.mjs stage /path/to/artifact` at the approved revision. This stage check also runs eight signed payments through two separate TLS connections against the installed SDK. It needs the locked tsx test harness, a compatible OpenSSL CLI (3.5 or later with standalone MLKEM1024 and ML-DSA-87 TLS), curl, two loopback ports, and temporary Unix sockets.
+
+## Install the accepted staging runtime
+
+Run the installer at the approved revision. Independently supply `SDK_RELEASE_POLICY` and set `SDK_STAGED_SHA384` from the successful staging receipt in your release system. Choose a new path below a trusted POSIX directory on the target. The installer checks the signature, approval, archive, and staged digest, installs the exact bytes in isolation, verifies the locked dependencies, and atomically presents the finished installation. An existing deployment is preserved. The installed CLI resolves the SDK in its own node_modules. The deployment includes the strict staging entry points and excludes the local software custody fixtures.
+
+```sh
+node scripts/sdk-release.mjs install /var/staging/artifact /var/staging/payment-rc1
+node /var/staging/payment-rc1/payment.js --profile=cnsa-2.0 --staging receiver /var/staging/operator/receiver.json
+```
+
+The release-bound CLI is derived from the Git objects named by the signed manifest. The runtime requires Node 24.18.0, OpenSSL with the strict provider, curl, custody access, the configured bank records and authenticated transport credentials.
 
 ## Run the hosted path
 
-Dispatch **Publish Library** on the reviewed ref with **Dry run** enabled. Its build, sign, stage and promote jobs transfer one immutable candidate between runners. Staging pins direct dependencies to the reviewed source lock and checks the version and integrity of every installed registry dependency. It installs a private copy of the verified bytes with lifecycle scripts disabled. A failed payment or vector check withholds the staging digest. Promotion downloads the signed artifact again, checks its own policy and staged digest, and invokes npm with the verified tarball. A version tag matching `v*.*.*`, or a manual dispatch with dry run disabled, selects actual publication. Merging into the default branch does not trigger this workflow.
+Dispatch **Publish Library** on the reviewed ref with **Dry run** enabled. Its build, sign, stage and promote jobs transfer one immutable candidate between runners. Staging pins direct dependencies to the reviewed source lock and checks every installed registry dependency's version and integrity. It installs a private copy of the verified bytes with lifecycle scripts disabled. A failed payment or vector check withholds the staging digest. Promotion downloads the signed artifact again, checks its own policy and staged digest, and invokes npm with the verified tarball. A version tag matching `v*.*.*`, or a manual dispatch with dry run disabled, selects actual publication. Merging into the default branch does not trigger this workflow.
