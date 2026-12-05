@@ -46,7 +46,7 @@ Graph Saber run `9ecfaf7b-5c96-47af-91dc-e1baac71de2a` exercised source revision
 | Downstream              | All three local integration examples, projections and strict connection refusals passed. The EVM registry paid 42 wei once. All 83 bounded Solidity tests and 33 web unit tests passed. The enrolled Stone verifier accepted the 100 − 10 = 90 debit and the local rail posted once. Changed beneficiary, invalid proof and unavailable verifier produced zero postings.                              |
 | SDK promotion rehearsal | At `b58db2381bf6796a9307c87c3a9f16d59924e372`, stage, durable install and simulated promotion verified the same 194,914-byte tarball with SHA-384 `d463becca49c11bd4c1f32df85aba410c1ff7ecbad127dd7bc48f868d78988864cffed647b1522156b71bf4fa7181f63`. Both packed payment profiles, all 12 cross-provider vectors and the two-hop staging run passed. The signer belonged to the local test ceremony. |
 
-The baseline was GitHub main `50c683a791c327ef6f2bb6e6318dbb1db714680a` with #169–177 open. The integration compared each reviewed patch against its recorded composition and retained those heads as merge ancestors. The npm registry reported `latest=1.2.0`. Identify this build by its signed manifest, source commit and digest. Version 1.2.0 alone also identifies the earlier published package.
+The baseline was GitHub main `50c683a791c327ef6f2bb6e6318dbb1db714680a` with #169–177 open. The integration compared each reviewed patch against its recorded composition and retained those heads as merge ancestors. The npm registry reported `latest=1.2.0`. The staging release candidate advances the SDK to 1.3.0. The signed manifest binds that version to its source commit and tarball digest.
 
 ## External evidence register
 
