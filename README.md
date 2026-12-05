@@ -108,7 +108,7 @@ Three examples demonstrate NIST-standardized post-quantum algorithms (FIPS 203/2
 
 1. `kyber-kem-key-exchange`: ML-KEM-768 key encapsulation for quantum-resistant key establishment.
 2. `hybrid-kem-settlement`: X25519 + ML-KEM-768 hybrid KEM for defense-in-depth key exchange.
-3. [Quantum-safe payment](examples/quantum-safe-payment/README.md) authenticates bank keys, rotates a software signing handle and decrypts a hybrid envelope.
+3. [Quantum-safe payment](examples/quantum-safe-payment/README.md) authenticates bank keys, rotates a software signing handle and settles a hybrid-encrypted payment after three enrolled officers approve.
 
 ## STARK Settlement Layer
 
