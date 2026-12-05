@@ -1,13 +1,18 @@
 import { readFile } from "node:fs/promises";
 import { gunzipSync } from "node:zlib";
 import { createHash } from "node:crypto";
-import {
-  createProductionContext,
-  MockFiatAdapter,
-  SettlementService,
-  type OutboxEntry,
-  type Tier2BlockProof,
-} from "../../modules/stark-settlement/src/index";
+import { SettlementService } from "../../modules/stark-settlement/src/application/settlement-service";
+import { StoneProofAdapter } from "../../modules/stark-settlement/src/infrastructure/adapters/stone-proof-adapter";
+import { SystemClock } from "../../modules/stark-settlement/src/infrastructure/adapters/clock-adapter";
+import { MockFiatAdapter } from "../../modules/stark-settlement/src/infrastructure/adapters/fiat-adapter";
+import { InMemoryAuditLog } from "../../modules/stark-settlement/src/infrastructure/adapters/audit-adapter";
+import { InMemoryEventEmitter } from "../../modules/stark-settlement/src/infrastructure/adapters/event-emitter-adapter";
+import { InMemoryLedgerStore } from "../../modules/stark-settlement/src/infrastructure/persistence/ledger-store";
+import { InMemoryOutboxStore } from "../../modules/stark-settlement/src/infrastructure/persistence/outbox-store";
+import type {
+  OutboxEntry,
+  Tier2BlockProof,
+} from "../../modules/stark-settlement/src/domain/entities";
 
 export async function fixture(
   executable: string,
@@ -48,15 +53,23 @@ export async function fixture(
       "0x5a",
     ],
   };
-  const ctx = createProductionContext({
-    stoneProfile: {
-      executable,
-      verifierSha256,
-      statementSha256:
-        "8d0e360f4d8900ee51c37f1d236f8a7452021cf343399c34ace56d0128e2981f",
-      expectedSpend: entry,
-    },
-  });
+  const clock = new SystemClock();
+  const ctx = {
+    clock,
+    ledgerStore: new InMemoryLedgerStore(),
+    outboxStore: new InMemoryOutboxStore(),
+    auditLog: new InMemoryAuditLog(),
+    events: new InMemoryEventEmitter(),
+    starkProver: new StoneProofAdapter(clock, {
+      profile: {
+        executable,
+        verifierSha256,
+        statementSha256:
+          "8d0e360f4d8900ee51c37f1d236f8a7452021cf343399c34ace56d0128e2981f",
+        expectedSpend: entry,
+      },
+    }),
+  };
   const fiat = new MockFiatAdapter(ctx.clock);
   const service = new SettlementService(ctx);
   service.setFiatAdapter(fiat);

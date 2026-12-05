@@ -249,22 +249,8 @@ import {
 } from "./infrastructure/adapters/dilithium-adapter";
 import { InMemoryAuditLog } from "./infrastructure/adapters/audit-adapter";
 
-/**
- * Context containing all dependencies for the settlement layer.
- *
- * Follows dependency injection pattern for testability.
- */
-export interface SettlementContext {
-  readonly clock: ClockPort;
-  readonly ledgerStore: LedgerPersistencePort;
-  readonly outboxStore: OutboxPort;
-  readonly offsetStore: OffsetTrackingPort;
-  readonly starkProver: StarkProofGeneratorPort;
-  readonly dilithium: DilithiumSigningPort;
-  readonly transactionSigning: TransactionSigningPort;
-  readonly auditLog: AuditPort;
-  readonly events: EventEmitterPort;
-}
+export type { SettlementContext } from "./domain/ports";
+import type { SettlementContext } from "./domain/ports";
 
 /**
  * Options for creating a settlement context.

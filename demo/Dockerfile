@@ -9,7 +9,7 @@
 # 3. runner: Minimal runtime image
 #
 # Usage:
-#   docker build -t enterprise-blockchain/demo .
+#   docker build -f demo/Dockerfile -t enterprise-blockchain/demo .  # repository root
 #   docker run -p 3000:3000 enterprise-blockchain/demo
 
 # ── Stage 1: Dependencies ─────────────────────────────────────────────────
@@ -20,7 +20,7 @@ RUN apk add --no-cache libc6-compat
 WORKDIR /app
 
 # Copy package files
-COPY package.json package-lock.json* ./
+COPY demo/package.json demo/package-lock.json ./
 
 # Install all dependencies (including devDependencies for build)
 RUN npm ci
@@ -28,11 +28,13 @@ RUN npm ci
 # ── Stage 2: Builder ──────────────────────────────────────────────────────
 FROM node:22-alpine AS builder
 
-WORKDIR /app
+WORKDIR /app/demo
 
 # Copy dependencies from deps stage
 COPY --from=deps /app/node_modules ./node_modules
-COPY . .
+COPY demo .
+COPY modules/stark-settlement/src ../modules/stark-settlement/src
+COPY examples/stone-verification ../examples/stone-verification
 
 # Set environment for build
 ENV NEXT_TELEMETRY_DISABLED=1
@@ -54,9 +56,10 @@ RUN addgroup --system --gid 1001 nodejs && \
     adduser --system --uid 1001 nextjs
 
 # Copy necessary files from builder
-COPY --from=builder /app/public ./public
-COPY --from=builder /app/.next/standalone ./
-COPY --from=builder /app/.next/static ./.next/static
+COPY --from=builder /app/demo/.next/standalone ./
+COPY --from=builder /app/demo/public ./demo/public
+COPY --from=builder /app/demo/.next/static ./demo/.next/static
+COPY --from=builder /app/examples/stone-verification/debit-proof.json.gz ./examples/stone-verification/debit-proof.json.gz
 
 # Set ownership
 RUN chown -R nextjs:nodejs /app
@@ -72,4 +75,5 @@ ENV HOSTNAME="0.0.0.0"
 HEALTHCHECK --interval=10s --timeout=5s --start-period=30s --retries=3 \
     CMD wget --spider -q http://localhost:3000/ || exit 1
 
+WORKDIR /app/demo
 CMD ["node", "server.js"]
