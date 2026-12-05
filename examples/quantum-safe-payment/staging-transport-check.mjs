@@ -107,6 +107,29 @@ try {
       payload,
     ),
   );
+  const limited = join(directory, "base-provider.cnf");
+  writeFileSync(
+    limited,
+    [
+      "openssl_conf = init",
+      "[init]",
+      "providers = providers",
+      "[providers]",
+      "base = base_only",
+      "[base_only]",
+      "activate = 1",
+    ].join("\n"),
+  );
+  const oldConfig = process.env.OPENSSL_CONF;
+  process.env.OPENSSL_CONF = limited;
+  try {
+    await refused("certificate validation provider without ML-DSA-87", () =>
+      sendStagingPayment(sender, payload),
+    );
+  } finally {
+    if (oldConfig === undefined) delete process.env.OPENSSL_CONF;
+    else process.env.OPENSSL_CONF = oldConfig;
+  }
   const validator = process.env.PAYMENT_OPENSSL;
   process.env.PAYMENT_OPENSSL = join(directory, "unsupported-provider");
   try {
