@@ -73,3 +73,33 @@ test("explicit simulation labels the receipt", async ({ request }) => {
     }),
   );
 });
+
+test("the results page shows only the checks performed for the enrolled debit", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await page
+    .getByText(/Cross-Border FX/i)
+    .first()
+    .click();
+  await page.locator("select").selectOption("fiat");
+  await page.getByTestId("dashboard-prover-toggle").press("Space");
+  await page.getByRole("button", { name: /Start Settlement/i }).click();
+  if (!process.env.STONE_VERIFIER || !process.env.STONE_VERIFIER_SHA256) {
+    await expect(
+      page.getByRole("heading", { name: "Error", exact: true }),
+    ).toBeVisible();
+    await expect(page.getByTestId("receipt-status")).toHaveCount(0);
+    return;
+  }
+  await expect(page).toHaveURL(/\/results$/);
+  await expect(page.getByTestId("receipt-status")).toHaveText("Proof verified");
+  await expect(page.getByTestId("proof-verification-status")).toHaveText(
+    /Stone verification passed/,
+  );
+  await expect(page.getByText("Simulated rail", { exact: true })).toBeVisible();
+  await expect(
+    page.getByText("Signature check not performed", { exact: true }),
+  ).toBeVisible();
+  await expect(page.getByText("Inactive", { exact: true })).toBeVisible();
+});

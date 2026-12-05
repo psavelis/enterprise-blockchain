@@ -30,7 +30,10 @@ export function ProofBox({ proof, proofReport }: ProofBoxProps) {
   const { copied, copy } = useCopyClipboard();
 
   const isRealProver = proofReport?.proverType === "stone";
-  const isValid = proofReport?.verificationResult === "VALID";
+  const isValid = isRealProver && proofReport?.verificationResult === "VALID";
+  const simulated =
+    proofReport?.proverType === "mock" &&
+    proofReport.verificationResult === "SIMULATED";
 
   return (
     <Card className="border-primary/30" data-testid="proof-box">
@@ -46,7 +49,7 @@ export function ProofBox({ proof, proofReport }: ProofBoxProps) {
                 {isRealProver ? (
                   <>
                     <Cpu className="w-3 h-3 mr-1" />
-                    ZKP
+                    Stone
                   </>
                 ) : (
                   <>
@@ -79,21 +82,29 @@ export function ProofBox({ proof, proofReport }: ProofBoxProps) {
             className={`flex items-center justify-between p-3 rounded-md ${
               isValid
                 ? "bg-green-500/10 border border-green-500/20"
-                : "bg-red-500/10 border border-red-500/20"
+                : simulated
+                  ? "bg-secondary border border-border"
+                  : "bg-red-500/10 border border-red-500/20"
             }`}
             data-testid="proof-verification-status"
           >
             <div className="flex items-center gap-2">
               {isValid ? (
                 <CheckCircle className="w-5 h-5 text-green-500" />
+              ) : simulated ? (
+                <Zap className="w-5 h-5 text-muted-foreground" />
               ) : (
                 <XCircle className="w-5 h-5 text-red-500" />
               )}
               <span className="font-medium">
-                Proof Verification: {proofReport.verificationResult}
+                {isValid
+                  ? "Stone verification passed"
+                  : simulated
+                    ? "Proof simulation"
+                    : "Proof verification unsuccessful"}
               </span>
             </div>
-            {proofReport.proverLatencyMs && (
+            {proofReport.proverLatencyMs > 0 && (
               <div className="flex items-center gap-1 text-sm text-muted-foreground">
                 <Clock className="w-4 h-4" />
                 <span data-testid="proof-latency">
@@ -134,7 +145,7 @@ export function ProofBox({ proof, proofReport }: ProofBoxProps) {
                 data-testid="proof-prover-type"
               >
                 {proofReport.proverType === "stone"
-                  ? "Stone STARK Prover"
+                  ? "Local Stone verifier"
                   : "Mock Prover"}
               </p>
             </div>

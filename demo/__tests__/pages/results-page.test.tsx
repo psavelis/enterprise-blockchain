@@ -48,16 +48,16 @@ describe("ResultsPage", () => {
     vi.clearAllMocks();
   });
 
-  it("should render Settlement Complete header", async () => {
+  it("should render Settlement receipt header", async () => {
     const { default: ResultsPage } = await import("@/app/results/page");
     render(<ResultsPage />);
-    expect(screen.getByText("Settlement Complete")).toBeInTheDocument();
+    expect(screen.getByText("Settlement receipt")).toBeInTheDocument();
   });
 
-  it("should render Verified badge", async () => {
+  it("shows an unverified receipt when no matching report is present", async () => {
     const { default: ResultsPage } = await import("@/app/results/page");
     render(<ResultsPage />);
-    expect(screen.getByText("Verified")).toBeInTheDocument();
+    expect(screen.getByText("Unverified")).toBeInTheDocument();
   });
 
   it("should render ProofBox with block proof", async () => {
