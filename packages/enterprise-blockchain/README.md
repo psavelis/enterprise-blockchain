@@ -250,51 +250,42 @@ console.log("Transaction signature valid:", isValid); // true
 import {
   createDefaultContext,
   LedgerService,
-  AggregatorService,
-  SettlementService,
-  MockSolanaAdapter,
-  MockBitcoinAdapter,
-  MockFiatAdapter,
+  type TransactionPayload,
 } from "@psavelis/enterprise-blockchain/stark-settlement";
 
-// Initialize services
-const ctx = createDefaultContext({ tier1BatchSize: 4, tier2BatchSize: 2 });
-const ledger = new LedgerService(ctx);
-const aggregator = new AggregatorService(ctx);
-const settler = new SettlementService(ctx, {
-  solana: new MockSolanaAdapter(),
-  bitcoin: new MockBitcoinAdapter(),
-  fiat: new MockFiatAdapter(),
-});
-
-// Create mirror accounts
+const ctx = createDefaultContext();
+const ledger = new LedgerService(ctx, "synthetic-clearing");
+const owner = ctx.dilithium.generateKeyPair();
+const receiver = ctx.dilithium.generateKeyPair();
 const alice = await ledger.createAccount({
-  accountId: "alice",
-  initialBalance: 10_000_000_000n,
+  externalAddress: "alice",
+  assetType: "SOL",
+  spendingPublicKey: owner.publicKey,
+  initialBalance: 10000000000n,
 });
 const bob = await ledger.createAccount({
-  accountId: "bob",
-  initialBalance: 0n,
-});
-
-// Submit cross-border payment
-const tx = await ledger.submitTransaction({
-  type: "transfer",
-  fromAccountId: "alice",
-  toAccountId: "bob",
+  externalAddress: "bob",
   assetType: "SOL",
-  amount: 1_000_000_000n, // 1 SOL
+  spendingPublicKey: receiver.publicKey,
 });
-
-// Generate proofs (Base → Tier-1 → Tier-2 block proof)
-const blockProof = await aggregator.processToBlockProof();
-console.log("Block proof generated:", blockProof.blockNumber);
-
-// Settle to multiple rails
-const result = await settler.settleAllRails(blockProof);
-console.log("Solana:", result.solana?.status); // "confirmed"
-console.log("Bitcoin:", result.bitcoin?.status); // "confirmed"
-console.log("Fiat:", result.fiat?.status); // "confirmed"
+const createdAt = Date.now();
+const payload: TransactionPayload = {
+  ledgerId: ledger.ledgerId,
+  txId: ctx.clock.uuid(),
+  idempotencyKey: ctx.clock.uuid(),
+  createdAt,
+  expiresAt: createdAt + 60000,
+  type: "transfer",
+  fromAccountId: alice.id,
+  toAccountId: bob.id,
+  assetType: "SOL",
+  amount: "1000000000",
+  metadata: {},
+};
+// The owner performs this operation outside the ledger.
+const signature = ctx.transactionSigning.signPayload(payload, owner.secretKey);
+const tx = await ledger.submitTransaction({ payload, signature });
+console.log(tx.transaction.txId);
 ```
 
 ---
@@ -451,3 +442,7 @@ Apache 2.0
 ## Bank keys
 
 The `/mpc` export includes `BankKeyDirectory` and `SoftwareBankKeyProvider` for signed bank key records and process-local signing and decapsulation handles. Device custody requires verification on the target hardware.
+
+## Ledger authorization
+
+Enroll `spendingPublicKey` when creating a mirror account and sign the final `TransactionPayload` on the owner side. Pass `{payload,signature}` to `ledger.submitTransaction`. Custom persistence adapters must atomically commit authorization, both balances and the proof. See the [account-authorization example](https://github.com/psavelis/enterprise-blockchain/tree/main/examples/stark-cross-border-settlement).
