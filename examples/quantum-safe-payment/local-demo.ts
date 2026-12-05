@@ -52,7 +52,9 @@ if (
   (args.length === 1 && !args[0]?.startsWith("--profile="))
 )
   throw new Error("Pass --profile=commercial or --profile=cnsa-2.0");
-const profile = paymentProfile(args[0]?.slice("--profile=".length));
+const profile = paymentProfile(
+  args[0]?.slice("--profile=".length) ?? process.env.PAYMENT_PROFILE,
+);
 const strict = profile.name === "cnsa-2.0";
 const started = performance.now();
 
