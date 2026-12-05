@@ -90,7 +90,9 @@ jobs:
           name: sdk-signed
           path: ${{ runner.temp }}/sdk
       - name: Install the locked test harness in the source checkout
-        run: npm ci --ignore-scripts
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          npm ci --ignore-scripts
       - id: install
         name: Verify the signed tarball and exercise a clean consumer
         env:
