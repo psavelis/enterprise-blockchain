@@ -651,3 +651,20 @@ export interface EventEmitterPort {
     handler: (event: Extract<SettlementEvent, { type: T }>) => void,
   ): { unsubscribe: () => void };
 }
+
+/**
+ * Context containing all dependencies for the settlement layer.
+ *
+ * Follows dependency injection pattern for testability.
+ */
+export interface SettlementContext {
+  readonly clock: ClockPort;
+  readonly ledgerStore: LedgerPersistencePort;
+  readonly outboxStore: OutboxPort;
+  readonly offsetStore: OffsetTrackingPort;
+  readonly starkProver: StarkProofGeneratorPort;
+  readonly dilithium: DilithiumSigningPort;
+  readonly transactionSigning: TransactionSigningPort;
+  readonly auditLog: AuditPort;
+  readonly events: EventEmitterPort;
+}

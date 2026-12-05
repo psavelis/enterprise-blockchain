@@ -1,0 +1,11 @@
+**
+!demo/**
+!modules/stark-settlement/src/**
+!examples/stone-verification/**
+**/node_modules
+**/.next
+**/.env*
+**/coverage
+**/test-results
+**/playwright-report
+**/e2e-results*

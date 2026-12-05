@@ -34,8 +34,8 @@ services:
   # ── Next.js Demo Application ─────────────────────────────────────────
   demo-app:
     build:
-      context: .
-      dockerfile: Dockerfile
+      context: ..
+      dockerfile: demo/Dockerfile
     image: enterprise-blockchain/demo:latest
     container_name: demo-app
     networks:

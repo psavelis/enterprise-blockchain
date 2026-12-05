@@ -26,7 +26,7 @@ import type {
   BitcoinSettlementPort,
   FiatSettlementPort,
 } from "../domain/ports.js";
-import type { SettlementContext } from "../index.js";
+import type { SettlementContext } from "../domain/ports.js";
 
 /**
  * Result of settling a single rail.
@@ -70,7 +70,15 @@ export class SettlementService {
   private fiatAdapter: FiatSettlementPort | null = null;
 
   constructor(
-    private readonly ctx: SettlementContext,
+    private readonly ctx: Pick<
+      SettlementContext,
+      | "clock"
+      | "ledgerStore"
+      | "outboxStore"
+      | "starkProver"
+      | "auditLog"
+      | "events"
+    >,
     config?: SettlementServiceConfig,
   ) {
     this.config = {
