@@ -8,7 +8,10 @@ const root = fileURLToPath(new URL("../../", import.meta.url));
 const workspace = "@psavelis/enterprise-blockchain";
 const consumer = mkdtempSync(join(tmpdir(), "pq-sdk-consumer-"));
 try {
-  execFileSync("npm", ["run", "build:lib"], { cwd: root, stdio: "inherit" });
+  execFileSync("npm", ["run", "prepublishOnly", "-w", workspace], {
+    cwd: root,
+    stdio: "inherit",
+  });
   const pack = execFileSync(
     "npm",
     ["pack", "-w", workspace, "--pack-destination", consumer, "--json"],
