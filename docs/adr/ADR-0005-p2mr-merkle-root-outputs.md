@@ -50,41 +50,14 @@ type ScriptLeafType =
 
 ```
 Leaf hash = SHA-256(canonicalJSON(ScriptLeaf))
-Internal node = SHA-256(left || right)  // lexicographic sorting
+Internal node = SHA-256(ASCII(lowercaseHex(left) + lowercaseHex(right)))  // preserve order
 ```
 
 SHA-256 is used throughout for quantum resistance (Grover reduces to 128-bit security, still sufficient).
 
 ### Solidity Implementation
 
-We use OpenZeppelin's UUPS upgradeable proxy pattern:
-
-```solidity
-contract P2MRRegistryV1 is
-    AccessControlUpgradeable,
-    PausableUpgradeable,
-    UUPSUpgradeable
-{
-    struct P2MROutput {
-        bytes32 merkleRoot;     // Only commitment—NO public keys
-        uint256 value;
-        uint256 createdAt;
-        bool spent;
-    }
-
-    mapping(bytes32 => P2MROutput) public outputs;
-
-    function spendOutput(
-        bytes32 outputId,
-        bytes32 leafHash,
-        bytes32[] calldata merkleProof,
-        bool[] calldata proofPositions
-    ) external whenNotPaused {
-        // Verify Merkle proof on-chain
-        // Signature verification happens off-chain (ML-DSA-65 not EVM-native)
-    }
-}
-```
+The [UUPS registry](../../contracts/solidity/src/P2MRRegistryV1.sol) tags outputs created with either v2 entry point. The [v2 payment example](../../examples/quantum-safe-merkle-root-payment/README.md) demonstrates the actual ABI, signed fields and unchanged output after a recipient mismatch.
 
 ### Why UUPS Upgradeable?
 
@@ -95,11 +68,11 @@ contract P2MRRegistryV1 is
 
 ### Platform Adapters
 
-| Platform | Implementation                   | E2E Testing         |
-| -------- | -------------------------------- | ------------------- |
-| Besu     | Full adapter with contract calls | Live node E2E in CI |
-| Fabric   | Mock adapter (projection only)   | Unit tests only     |
-| Corda    | Mock adapter (projection only)   | Unit tests only     |
+| Platform | Implementation                   | E2E Testing     |
+| -------- | -------------------------------- | --------------- |
+| Besu     | Full adapter with contract calls | Local Anvil EVM |
+| Fabric   | Mock adapter (projection only)   | Unit tests only |
+| Corda    | Mock adapter (projection only)   | Unit tests only |
 
 Besu is prioritized because:
 
@@ -135,7 +108,7 @@ Besu is prioritized because:
 ### Migration Path
 
 1. **New outputs**: Create as P2MR with ML-DSA-65 script leaves
-2. **Existing outputs**: No migration possible (already exposed)
+2. **Existing untagged registry outputs**: Plan operator recovery or redemption before upgrading. The v2 settlement path refuses these roots.
 3. **Hybrid period**: Applications can use both patterns during transition
 
 ## Alternatives Considered
