@@ -1,0 +1,123 @@
+import { once } from "node:events";
+import { fork } from "node:child_process";
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import {
+  MlDsaSigner,
+  encodeBankKeyRecord,
+  ManagedBankProvider,
+  StagingStore,
+  encodeStagingPolicy,
+  stagingAccountBytes,
+  type StagingAccount,
+  type BankKey,
+  type BankKeyRecord,
+  type StagingInstruction,
+  type StagingPolicy,
+} from "./staging-fixture-sdk.js";
+export async function testCustody(dir: string) {
+  const bridge = fork(
+    fileURLToPath(new URL("./test-bank-agent.ts", import.meta.url)),
+    [dir],
+    {
+      env: { ...process.env, NODE_ENV: "test" },
+      execArgv: ["--import", process.env.PAYMENT_TEST_TSX ?? "tsx"],
+      stdio: ["ignore", "ignore", "inherit", "ipc"],
+    },
+  );
+  bridge.once("disconnect", () => bridge.kill());
+  const keys = (
+    await Promise.race([
+      once(bridge, "message"),
+      once(bridge, "exit").then(() => {
+        throw new Error("Custody fixture exited");
+      }),
+    ])
+  )[0] as BankKey[];
+  const dsa = new MlDsaSigner(),
+    root = dsa.generateKeyPair("ml-dsa-87"),
+    file = join(dir, "payments.sqlite");
+  writeFileSync(join(dir, "registrar.pub"), root.publicKey);
+  const reopen = () =>
+    new StagingStore(file, readFileSync(join(dir, "registrar.pub")));
+  let store = reopen();
+  const key = (subject: string, index = 0) =>
+    keys.filter((k) => k.subject === subject)[index]!;
+  const enroll = (key: BankKey, revision = 1, revoked = false) => {
+    const record: BankKeyRecord = {
+      ...key,
+      revision,
+      revoked,
+      validFrom: Date.now() - 1000,
+      validUntil: Date.now() + 3600000,
+    };
+    const signature = Buffer.from(
+      dsa.sign(encodeBankKeyRecord(record), root.secretKey, "ml-dsa-87")
+        .signature,
+    ).toString("base64");
+    store.enroll(record, signature);
+  };
+  for (const subject of new Set(keys.map((k) => k.subject)))
+    enroll(key(subject));
+  const officers = ["risk", "payments", "audit"];
+  const rotate = (members: string[], revision: number) => {
+    const policy: StagingPolicy = {
+      revision,
+      officers: members.map((s) => ({ subject: s, handle: key(s).handle })),
+    };
+    store.setPolicy(
+      policy,
+      Buffer.from(
+        dsa.sign(encodeStagingPolicy(policy), root.secretKey, "ml-dsa-87")
+          .signature,
+      ).toString("base64"),
+    );
+  };
+  rotate(officers, 1);
+  const open = (account: StagingAccount) =>
+    store.openAccount(
+      account,
+      Buffer.from(
+        dsa.sign(stagingAccountBytes(account), root.secretKey, "ml-dsa-87")
+          .signature,
+      ).toString("base64"),
+    );
+  open({ id: "sender", owner: "sender", cents: 100000 });
+  open({ id: "eur-clearing", owner: "receiver", cents: 0 });
+  open({ id: "other-clearing", owner: "receiver", cents: 0 });
+  const provider = (subject: string) =>
+    new ManagedBankProvider(subject, join(dir, subject + ".sock"), () =>
+      store.directory(),
+    );
+  const instruction: StagingInstruction = {
+    sender: "sender",
+    recipient: "receiver",
+    beneficiary: "eur-clearing",
+    cents: 250,
+    nonce: "SEPA-023",
+    expiresAt: Date.now() + 3600000,
+  };
+  return {
+    get store() {
+      return store;
+    },
+    dir,
+    file,
+    officers,
+    key,
+    provider,
+    instruction,
+    enroll,
+    rotate,
+    open,
+    restart() {
+      store.close();
+      store = reopen();
+    },
+    close() {
+      store.close();
+      bridge.disconnect();
+    },
+  };
+}

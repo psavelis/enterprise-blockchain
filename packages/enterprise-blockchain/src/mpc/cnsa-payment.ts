@@ -88,7 +88,7 @@ function decode(value: unknown, size?: number): Buffer {
 /** Seal a version 2 instruction using the enrolled sender and recipient keys. */
 export function sealCnsaPayment(
   directory: BankKeyDirectory,
-  sender: SoftwareBankKeyProvider,
+  sender: Pick<SoftwareBankKeyProvider, "subject" | "profile" | "sign">,
   route: PaymentRoute,
   instruction: Uint8Array,
 ): CnsaPaymentEnvelope {
@@ -152,7 +152,10 @@ export function sealCnsaPayment(
 /** Release instruction bytes only after the expected route, envelope and sender authenticate. */
 export function openCnsaPayment(
   directory: BankKeyDirectory,
-  receiver: SoftwareBankKeyProvider,
+  receiver: Pick<
+    SoftwareBankKeyProvider,
+    "subject" | "profile" | "decapsulateCnsaPayment"
+  >,
   expected: PaymentRoute,
   envelope: CnsaPaymentEnvelope,
 ): Buffer {
