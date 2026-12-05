@@ -93,8 +93,8 @@
     "README.md"
   ],
   "scripts": {
-    "build": "tsc -p tsconfig.build.json",
-    "clean": "rm -rf dist tsconfig.build.tsbuildinfo",
+    "build": "tsc --build tsconfig.build.json --force",
+    "clean": "rm -rf dist node_modules/.cache/tsconfig.build.tsbuildinfo",
     "prepublishOnly": "npm run clean && npm run build",
     "typecheck": "tsc --noEmit"
   },
