@@ -58,17 +58,18 @@ export async function createSigningCeremony(
   threshold: number,
   certify: (message: Uint8Array) => Uint8Array,
 ): Promise<{ record: CeremonyRecord; shares: CustodianShare[] }> {
+  const roster = [...custodians];
   if (
-    custodians.some((id) => !id.trim()) ||
-    new Set(custodians).size !== custodians.length
+    roster.some((id) => !id.trim()) ||
+    new Set(roster).size !== roster.length
   ) {
     throw new Error("Custodians must have distinct nonempty identities");
   }
   const { publicKey, secretKey } = signer.generateKeyPair(algorithm);
   try {
     const id = randomUUID();
-    const parts = await split(secretKey, custodians.length, threshold);
-    const shares = custodians.map((custodian, i) => ({
+    const parts = await split(secretKey, roster.length, threshold);
+    const shares = roster.map((custodian, i) => ({
       ceremonyId: id,
       custodian,
       bytes: parts[i]!,
@@ -119,18 +120,13 @@ export async function certifyDocument(
     )
       throw new Error("Share does not match the signed ceremony");
   }
+  // Capture the approved operation and enrolled identity before recovery yields.
+  const message = documentMessage(record.id, document);
+  const enrolledKey = Buffer.from(record.signingPublicKey, "hex");
   const recovered = await combine(shares.map((s) => s.bytes));
   try {
-    const message = documentMessage(record.id, document);
     const { signature } = signer.sign(message, recovered, algorithm);
-    if (
-      !signer.verify(
-        message,
-        signature,
-        Buffer.from(record.signingPublicKey, "hex"),
-        algorithm,
-      )
-    )
+    if (!signer.verify(message, signature, enrolledKey, algorithm))
       throw new Error("Recovered key does not match ceremony");
     return signature;
   } finally {
