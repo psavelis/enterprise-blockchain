@@ -55,7 +55,9 @@
     "sbom": "cyclonedx-npm --output-file sbom.json --output-format JSON",
     "prepare": "husky",
     "example:pq-sdk-interop": "node examples/kyber-kem-key-exchange/pack-consumer.mjs",
-    "example:payment-tls": "node --import tsx examples/hybrid-kem-settlement/transport.mjs"
+    "example:payment-tls": "node --import tsx examples/hybrid-kem-settlement/transport.mjs",
+    "example:cnsa-payment-tls": "node examples/hybrid-kem-settlement/strict-transport.mjs",
+    "example:cnsa-payment-release": "node examples/quantum-safe-payment/signed-release.mjs"
   },
   "dependencies": {
     "@grpc/grpc-js": "^1.14.3",

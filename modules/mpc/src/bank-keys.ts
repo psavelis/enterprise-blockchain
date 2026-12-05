@@ -1,6 +1,13 @@
 import { createPublicKey, randomUUID } from "node:crypto";
 import { MlDsaSigner } from "./dsa.js";
 import { HybridKem } from "./hybrid-kem.js";
+import { KyberKem, ML_KEM_SIZES } from "./kyber.js";
+import {
+  CNSA_PAYMENT,
+  paymentProfile,
+  paymentSigningKeySize,
+  type PaymentProfile,
+} from "./payment-profile.js";
 
 export type BankKeyPurpose =
   | "instruction-signing"
@@ -11,7 +18,7 @@ export interface BankKey {
   subject: string;
   purpose: BankKeyPurpose;
   handle: string;
-  algorithm: "ML-DSA-65" | "X25519+ML-KEM-768";
+  algorithm: "ML-DSA-65" | "X25519+ML-KEM-768" | "ML-DSA-87" | "ML-KEM-1024";
   publicKey: string;
   x25519Spki: string;
 }
@@ -24,6 +31,7 @@ export interface BankKeyRecord extends BankKey {
 
 const dsa = new MlDsaSigner();
 const kem = new HybridKem();
+const standalone = new KyberKem();
 export function encodeBankKeyRecord(r: BankKeyRecord): Buffer {
   return Buffer.from(
     JSON.stringify([
@@ -49,7 +57,10 @@ export class BankKeyDirectory {
   constructor(
     rootPublicKey: Uint8Array,
     private readonly now = Date.now,
+    readonly profile: PaymentProfile = "commercial",
   ) {
+    if (rootPublicKey.length !== paymentSigningKeySize(profile))
+      throw new Error("Invalid registrar key for payment profile");
     this.#root = Uint8Array.from(rootPublicKey);
   }
   publish(record: BankKeyRecord, signature: Uint8Array): void {
@@ -60,7 +71,7 @@ export class BankKeyDirectory {
         encodeBankKeyRecord(record),
         signature,
         this.#root,
-        "ml-dsa-65",
+        paymentProfile(this.profile).signature,
       )
     )
       throw new Error("Untrusted key record");
@@ -75,13 +86,25 @@ export class BankKeyDirectory {
       record.validUntil <= record.validFrom
     )
       throw new Error("Invalid validity interval");
+    const config = paymentProfile(this.profile);
+    const isEnvelope = record.purpose === "envelope-decryption";
     if (
       record.algorithm !==
-      (record.purpose === "envelope-decryption"
-        ? "X25519+ML-KEM-768"
-        : "ML-DSA-65")
+      (isEnvelope ? config.encapsulation : config.signature.toUpperCase())
     )
       throw new Error("Invalid algorithm for purpose");
+    if (config === CNSA_PAYMENT) {
+      const key = Buffer.from(record.publicKey, "base64");
+      const size = isEnvelope
+        ? ML_KEM_SIZES["ml-kem-1024"].publicKey
+        : paymentSigningKeySize(this.profile);
+      if (
+        key.length !== size ||
+        key.toString("base64") !== record.publicKey ||
+        record.x25519Spki !== ""
+      )
+        throw new Error("Invalid key encoding for payment profile");
+    }
     this.#records.set(id, Object.freeze({ ...record }));
   }
   resolve(
@@ -106,6 +129,7 @@ export class BankKeyDirectory {
 /** Process-local educational provider. The owning process can access its memory. */
 export class SoftwareBankKeyProvider {
   readonly #signing = new Map<string, Uint8Array>();
+  readonly #standalone = new Map<string, Uint8Array>();
   readonly #decryption = new Map<
     string,
     ReturnType<HybridKem["generateKeyPairs"]>
@@ -114,8 +138,24 @@ export class SoftwareBankKeyProvider {
     readonly subject: string,
     private readonly directory: BankKeyDirectory,
   ) {}
+  get profile(): PaymentProfile {
+    return this.directory.profile;
+  }
   generate(purpose: BankKeyPurpose): BankKey {
     const handle = randomUUID();
+    const strict = this.profile === CNSA_PAYMENT.name;
+    if (purpose === "envelope-decryption" && strict) {
+      const keys = standalone.generateKeyPair("ml-kem-1024");
+      this.#standalone.set(handle, keys.secretKey);
+      return {
+        subject: this.subject,
+        purpose,
+        handle,
+        algorithm: "ML-KEM-1024",
+        publicKey: Buffer.from(keys.publicKey).toString("base64"),
+        x25519Spki: "",
+      };
+    }
     if (purpose === "envelope-decryption") {
       const keys = kem.generateKeyPairs();
       this.#decryption.set(handle, keys);
@@ -130,13 +170,13 @@ export class SoftwareBankKeyProvider {
           .toString("base64"),
       };
     }
-    const keys = dsa.generateKeyPair("ml-dsa-65");
+    const keys = dsa.generateKeyPair(paymentProfile(this.profile).signature);
     this.#signing.set(handle, keys.secretKey);
     return {
       subject: this.subject,
       purpose,
       handle,
-      algorithm: "ML-DSA-65",
+      algorithm: strict ? "ML-DSA-87" : "ML-DSA-65",
       publicKey: Buffer.from(keys.publicKey).toString("base64"),
       x25519Spki: "",
     };
@@ -149,7 +189,16 @@ export class SoftwareBankKeyProvider {
     this.directory.resolve(this.subject, purpose, handle);
     const key = this.#signing.get(handle);
     if (!key) throw new Error("Unknown signing handle");
-    return dsa.sign(bytes, key, "ml-dsa-65").signature;
+    return dsa.sign(bytes, key, paymentProfile(this.profile).signature)
+      .signature;
+  }
+  decapsulateCnsaPayment(handle: string, ciphertext: Uint8Array): Uint8Array {
+    if (this.profile !== CNSA_PAYMENT.name)
+      throw new Error("CNSA payment profile required");
+    this.directory.resolve(this.subject, "envelope-decryption", handle);
+    const secretKey = this.#standalone.get(handle);
+    if (!secretKey) throw new Error("Unknown decryption handle");
+    return standalone.decapsulate(ciphertext, secretKey, "ml-kem-1024");
   }
   decapsulate(
     handle: string,
@@ -157,6 +206,8 @@ export class SoftwareBankKeyProvider {
     ciphertext: Uint8Array,
   ): Buffer {
     this.directory.resolve(this.subject, "envelope-decryption", handle);
+    if (this.profile !== "commercial")
+      throw new Error("Commercial payment profile required");
     const keys = this.#decryption.get(handle);
     if (!keys) throw new Error("Unknown decryption handle");
     return kem.decapsulate(
@@ -171,6 +222,8 @@ export function encapsulateForBank(
   directory: BankKeyDirectory,
   subject: string,
 ) {
+  if (directory.profile !== "commercial")
+    throw new Error("Commercial payment profile required");
   const record = directory.resolve(subject, "envelope-decryption");
   const publicKey = createPublicKey({
     key: Buffer.from(record.x25519Spki, "base64"),
