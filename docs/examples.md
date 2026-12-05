@@ -37,14 +37,14 @@ These examples show the transaction shapes a team might hand to a real platform 
 
 ## Post-Quantum Cryptography
 
-NIST FIPS 203/204 compliant implementations demonstrating quantum-resistant patterns.
+Local teaching examples using algorithms specified in NIST FIPS 203 and 204.
 
-| Example                            | Technique                                                                      |
-| ---------------------------------- | ------------------------------------------------------------------------------ |
-| `kyber-kem-key-exchange`           | ML-KEM-768 key encapsulation for quantum-resistant key establishment           |
-| `hybrid-kem-settlement`            | X25519 + ML-KEM-768 hybrid KEM for defense-in-depth key exchange               |
-| `quantum-safe-payment`             | End-to-end quantum-safe payment flow using hybrid KEM and ML-DSA-65 signatures |
-| `quantum-safe-merkle-root-payment` | BIP-360-inspired Pay-to-Merkle-Root with post-quantum commitments              |
+| Example                                                            | Technique                                                                |
+| ------------------------------------------------------------------ | ------------------------------------------------------------------------ |
+| `kyber-kem-key-exchange`                                           | ML-KEM-768 key encapsulation for quantum-resistant key establishment     |
+| `hybrid-kem-settlement`                                            | X25519 + ML-KEM-768 hybrid KEM for defense-in-depth key exchange         |
+| [Quantum-safe payment](../examples/quantum-safe-payment/README.md) | Signed bank key records, software custody, rotation and hybrid envelopes |
+| `quantum-safe-merkle-root-payment`                                 | BIP-360-inspired Pay-to-Merkle-Root with post-quantum commitments        |
 
 ## STARK Settlement
 
