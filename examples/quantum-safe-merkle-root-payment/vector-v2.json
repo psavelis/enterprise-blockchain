@@ -1,0 +1,38 @@
+{
+  "version": 2,
+  "syntheticSeedByte": 7,
+  "chainId": 31337,
+  "registry": "0xe7f1725E7734CE288F8367e1Bb143E90bb3F0512",
+  "leaves": [
+    {
+      "type": "ml-dsa-65-sig",
+      "publicKeyHashes": [
+        "5fd5c21a5cdcc91710947dca273401b9511e82732b7815d107acb8afdff3029d"
+      ]
+    },
+    {
+      "type": "timelock",
+      "locktime": 2000000000000,
+      "publicKeyHashes": [
+        "1111111111111111111111111111111111111111111111111111111111111111"
+      ]
+    },
+    {
+      "type": "ml-dsa-65-sig",
+      "publicKeyHashes": [
+        "2222222222222222222222222222222222222222222222222222222222222222"
+      ]
+    }
+  ],
+  "root": "170f629c073b6bff65de65be8bdd1100225acb044f65b8b8fde46b36554106d2",
+  "leafHash": "776d9ab49c1c75021459855d76606b2f5d9cc9036a816d40e0f31cae5910a203",
+  "siblings": [
+    "66eb539d2617f1e772d2d36d6dc57da19f3cb5a7ce3e6b5fd667127c4dd0c6e5",
+    "fb0fecdb3469ee756e0527b5ce2bac1e77b36578960ba437c9ff4e3f4bed6658"
+  ],
+  "domain": "5ea156b7d1c3be5f5a9c249f4f59d0fa70f632991c24489ef499db6ef96c8b5e",
+  "outputId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "recipient": "0x1212121212121212121212121212121212121212",
+  "value": "42",
+  "messageHex": "50324d525f5350454e445f5632005ea156b7d1c3be5f5a9c249f4f59d0fa70f632991c24489ef499db6ef96c8b5eaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa170f629c073b6bff65de65be8bdd1100225acb044f65b8b8fde46b36554106d2776d9ab49c1c75021459855d76606b2f5d9cc9036a816d40e0f31cae5910a2031212121212121212121212121212121212121212000000000000000000000000000000000000000000000000000000000000002a"
+}
