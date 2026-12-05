@@ -80,7 +80,22 @@ export class TransactionSigningAdapter implements TransactionSigningPort {
 
   serializePayload(payload: TransactionPayload): Uint8Array {
     // Canonical JSON serialization (sorted keys, no whitespace)
-    const canonical = JSON.stringify(payload, Object.keys(payload).sort());
+    const canonical = JSON.stringify([
+      "stark-transaction/v1",
+      payload.ledgerId,
+      payload.txId,
+      payload.type,
+      payload.fromAccountId,
+      payload.toAccountId,
+      payload.assetType,
+      payload.amount,
+      payload.idempotencyKey,
+      payload.createdAt,
+      payload.expiresAt,
+      Object.keys(payload.metadata)
+        .sort()
+        .map((key) => [key, payload.metadata[key]]),
+    ]);
     return new TextEncoder().encode(canonical);
   }
 }
