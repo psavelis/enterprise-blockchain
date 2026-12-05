@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { DatabaseSync } from "node:sqlite";
+import { DatabaseSync, type StatementSync } from "node:sqlite";
 import { isAbsolute } from "node:path";
 import { paymentOrderBytes, type PaymentOrder } from "./committee-ledger.js";
 import { BankKeyDirectory, type BankKeyRecord } from "./bank-keys.js";
@@ -132,6 +132,7 @@ export function encodeStagingApproval(
 export class StagingStore {
   readonly #db: DatabaseSync;
   readonly #root: Buffer;
+  readonly #enrollments: StatementSync;
   constructor(
     file: string,
     registrarPublicKey: Buffer,
@@ -152,6 +153,10 @@ export class StagingStore {
         CREATE TABLE IF NOT EXISTS st_policy(revision INTEGER PRIMARY KEY, document TEXT NOT NULL, signature TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS st_account(id TEXT PRIMARY KEY NOT NULL, owner TEXT NOT NULL,cents INTEGER NOT NULL CHECK(cents>=0),opening TEXT NOT NULL,signature TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS st_posting(nonce TEXT PRIMARY KEY NOT NULL,receipt TEXT NOT NULL,order_bytes TEXT NOT NULL,policy_revision INTEGER NOT NULL,approvals TEXT NOT NULL);`);
+      // Keep the statement alive for the full lifetime of its SQLite iterators.
+      this.#enrollments = this.#db.prepare(
+        "SELECT record,signature FROM st_bank ORDER BY id",
+      );
       this.#db
         .prepare("INSERT OR IGNORE INTO st_anchor VALUES(1,?)")
         .run(this.#root.toString("base64"));
@@ -185,9 +190,7 @@ export class StagingStore {
       this.now,
       STAGING_PROFILE,
     );
-    for (const row of this.#db
-      .prepare("SELECT record,signature FROM st_bank ORDER BY id")
-      .iterate())
+    for (const row of this.#enrollments.iterate())
       directory.publish(
         JSON.parse(String(row.record)) as BankKeyRecord,
         Buffer.from(String(row.signature), "base64"),
