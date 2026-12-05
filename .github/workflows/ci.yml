@@ -68,10 +68,10 @@ jobs:
             npm run lint
             npm run typecheck
             # Run tests with TAP reporter to capture individual test names
-            node --import tsx --test tests/**/*.test.ts --test-reporter tap 2>&1 | tee test-output.tap
+            node --import tsx --test-reporter=tap --test "tests/**/*.test.ts" 2>&1 | tee test-output.tap
             TEST_EXIT=${PIPESTATUS[0]}
             # Also capture test summary from spec reporter for accurate counts
-            node --import tsx --test tests/**/*.test.ts 2>&1 | tee test-output.spec || true
+            node --import tsx --test "tests/**/*.test.ts" 2>&1 | tee test-output.spec || true
             # Run examples
             npm run examples
             exit $TEST_EXIT
