@@ -447,3 +447,7 @@ npm install @opentelemetry/api @opentelemetry/sdk-node
 ## License
 
 Apache 2.0
+
+## Bank keys
+
+The `/mpc` export includes `BankKeyDirectory` and `SoftwareBankKeyProvider` for signed bank key records and process-local signing and decapsulation handles. Device custody requires verification on the target hardware.

@@ -1,44 +1,3 @@
-/**
- * Quantum-Safe Payment Authorization — Full Stack
- *
- * This is the capstone example.  It wires together every NIST post-quantum
- * primitive from this repository into a single, end-to-end payment lifecycle:
- *
- *   Phase 1 — Key Ceremony
- *     HSM-backed key generation for both institutions.  Leet Gaming generates an
- *     ML-DSA-65 signing key (FIPS 204).  Leet Gaming SC generates a Hybrid KEM key
- *     pair (X25519 + ML-KEM-768, FIPS 203).  Both publish SHA-256–anchored
- *     public keys to a simulated consortium ledger.
- *
- *   Phase 2 — Leet Gaming Signs and Encrypts
- *     Leet Gaming constructs the €50M EUR/JPY FX instruction, signs it with
- *     ML-DSA-65, encapsulates a session key via Hybrid KEM, and AES-256-GCM
- *     encrypts the {instruction + signature} bundle.
- *
- *   Phase 3 — Leet Gaming SC Decrypts and Verifies
- *     Leet Gaming SC decapsulates the session key via Hybrid KEM, decrypts the
- *     bundle, and verifies the ML-DSA-65 signature.  A forged or tampered
- *     payload fails at one of these three layers.
- *
- *   Phase 4 — Settlement Committee Authorization
- *     Before funds move, three Leet Gaming SC officers each submit an additive
- *     secret share of the settlement authorization code.  Reconstruction
- *     and equality check enforces the 3-of-3 quorum.
- *
- *   Security Properties Demo
- *     Four attack scenarios are exercised and shown to fail:
- *     1. Tampered ciphertext       → AES-GCM auth tag mismatch
- *     2. Tampered signature bytes  → ML-DSA verify returns false
- *     3. Wrong KEM private key     → different combined key → decrypt fails
- *     4. Missing authorization share → reconstructed code does not match
- *
- * Standards:
- *   NIST FIPS 203 (ML-KEM) — https://csrc.nist.gov/pubs/fips/203/final
- *   NIST FIPS 204 (ML-DSA) — https://csrc.nist.gov/pubs/fips/204/final
- *
- * Run: npm run example:quantum-safe-payment
- */
-
 import {
   createCipheriv,
   createDecipheriv,
@@ -47,7 +6,14 @@ import {
   randomBytes,
 } from "node:crypto";
 
-import { HybridKem } from "../../modules/mpc/src/hybrid-kem";
+import assert from "node:assert/strict";
+import {
+  BankKeyDirectory,
+  SoftwareBankKeyProvider,
+  encodeBankKeyRecord,
+  encapsulateForBank,
+  type BankKey,
+} from "../../modules/mpc/src/index";
 
 /**
  * Domain-specific salt for HKDF key derivation in quantum-safe payments.
@@ -147,163 +113,116 @@ function tryDecrypt(
 // Main demonstration
 // ---------------------------------------------------------------------------
 
-const hybridKem = new HybridKem();
 const dsaSigner = new MlDsaSigner();
 const mpcEngine = new MPCEngine();
 const section = (title: string) => console.log(`\n── ${title}`);
 
-console.log("Quantum-Safe Payment Authorization — Full Stack");
-console.log(
-  `Leet Gaming Global Bank AG → Leet Gaming Settlement Corp  |  ${INSTRUCTION_ID}  |  €${INSTRUCTION.notionalEur.toLocaleString()} EUR/JPY @ ${INSTRUCTION.fxRate}`,
+// The ceremony operator holds the registrar key. Each participant gets one provider.
+const registrar = dsaSigner.generateKeyPair("ml-dsa-65");
+const directory = new BankKeyDirectory(registrar.publicKey);
+const sender = new SoftwareBankKeyProvider(
+  INSTRUCTION.originatingBank.bic,
+  directory,
+);
+const receiver = new SoftwareBankKeyProvider(
+  INSTRUCTION.receivingBank.bic,
+  directory,
+);
+function publish(key: BankKey, revision: number, revoked = false) {
+  const record = {
+    ...key,
+    revision,
+    validFrom: Date.now() - 1000,
+    validUntil: Date.now() + 300000,
+    revoked,
+  };
+  const signature = dsaSigner.sign(
+    encodeBankKeyRecord(record),
+    registrar.secretKey,
+    "ml-dsa-65",
+  ).signature;
+  directory.publish(record, signature);
+}
+
+const previous = sender.generate("instruction-signing");
+publish(previous, 1);
+publish(previous, 2, true);
+const instructionBytes = Buffer.from(JSON.stringify(INSTRUCTION));
+assert.throws(
+  () => sender.sign("instruction-signing", previous.handle, instructionBytes),
+  /unavailable/,
+);
+const signing = sender.generate("instruction-signing");
+publish(signing, 3);
+const decryption = receiver.generate("envelope-decryption");
+publish(decryption, 1);
+assert.throws(
+  () =>
+    receiver.sign("instruction-signing", decryption.handle, instructionBytes),
+  /unavailable/,
 );
 console.log(
-  "ML-DSA-65 (FIPS 204) + ML-KEM-768/X25519 hybrid (FIPS 203) + AES-256-GCM + MPC 3-of-3\n",
+  "Software bank directory: revoked and wrong-purpose handles refused",
 );
 
-// ===========================================================================
-// Phase 1 — Key Ceremony
-// ===========================================================================
-
-section("Phase 1 — Key Ceremony");
-
-// Leet Gaming: ML-DSA-65 signing key pair
-const meridianDsaKeys = dsaSigner.generateKeyPair("ml-dsa-65");
-const meridianDsaPubAnchor =
-  Buffer.from(meridianDsaKeys.publicKey).toString("hex").slice(0, 16) + "...";
-
-console.log(
-  `   [Leet Gaming] ML-DSA-65: pk=${meridianDsaKeys.publicKey.length} B  sk=${meridianDsaKeys.secretKey.length} B  anchor=${meridianDsaPubAnchor}`,
-);
-
-// Leet Gaming SC: Hybrid KEM key pairs (X25519 + ML-KEM-768)
-const novaPayKemKeys = hybridKem.generateKeyPairs();
-const novaPayKyberPubAnchor =
-  Buffer.from(novaPayKemKeys.kyber.publicKey).toString("hex").slice(0, 16) +
-  "...";
-
-console.log(
-  `   [Leet Gaming SC]  X25519 pk=32 B  ML-KEM-768 pk=${novaPayKemKeys.kyber.publicKey.length} B  sk=${novaPayKemKeys.kyber.secretKey.length} B  anchor=${novaPayKyberPubAnchor}`,
-);
-console.log("   Public keys published to consortium directory ✓\n");
-
-// ===========================================================================
-// Phase 2 — Leet Gaming Signs and Encrypts
-// ===========================================================================
-
-section("Phase 2 — Leet Gaming: sign + encrypt");
-
-// 2a. Sign the instruction
-const instructionBytes = Buffer.from(JSON.stringify(INSTRUCTION), "utf8");
-const sigResult = dsaSigner.sign(
+const signature = sender.sign(
+  "instruction-signing",
+  signing.handle,
   instructionBytes,
-  meridianDsaKeys.secretKey,
-  "ml-dsa-65",
 );
-
-console.log(
-  `   [Leet Gaming] ML-DSA-65 sig=${sigResult.signature.length} B  commitment=${sigResult.auditCommitment}`,
-);
-
-// 2b. Encapsulate session key via Hybrid KEM
-const encap = hybridKem.encapsulate(
-  novaPayKemKeys.x25519.publicKey,
-  novaPayKemKeys.kyber.publicKey,
-);
-
-console.log(
-  `   [Leet Gaming] Hybrid KEM: X25519 eph=${encap.x25519EphemeralPublicKeyDer.length} B  ML-KEM-768 ct=${encap.kyberCiphertext.length} B  combined key=32 B (not transmitted)`,
-);
-console.log(`              commitment=${encap.auditCommitment}`);
-
-// 2c. Derive AES key with domain-separated context
-const aesKey = Buffer.from(
-  hkdfSync(
-    "sha256",
-    encap.combinedKey,
-    HKDF_SALT,
-    `quantum-safe-payment-v1:${INSTRUCTION_ID}`,
-    32,
-  ),
-);
-
-// 2d. Encrypt {instruction + signature} bundle
-const bundle = JSON.stringify({
-  instruction: INSTRUCTION,
-  signature: Buffer.from(sigResult.signature).toString("hex"),
-});
-const encrypted = encrypt(aesKey, bundle);
-
-console.log(
-  `   [Leet Gaming] AES-256-GCM payload=${encrypted.ciphertext.length / 2} B  → [x25519EphemeralPub || kyberCiphertext || iv || tag || body]\n`,
-);
-
-// ===========================================================================
-// Phase 3 — Leet Gaming SC Decrypts and Verifies
-// ===========================================================================
-
-section("Phase 3 — Leet Gaming SC: decrypt + verify");
-
-// 3a. Decapsulate
-const decap = hybridKem.decapsulate(
-  novaPayKemKeys.x25519.privateKey,
-  novaPayKemKeys.kyber.secretKey,
-  encap.x25519EphemeralPublicKeyDer,
-  encap.kyberCiphertext,
-);
-
-const aesKeyRecovered = Buffer.from(
-  hkdfSync(
-    "sha256",
-    decap.combinedKey,
-    HKDF_SALT,
-    `quantum-safe-payment-v1:${INSTRUCTION_ID}`,
-    32,
-  ),
-);
-
-// 3b. Decrypt
-const decryptResult = tryDecrypt(aesKeyRecovered, encrypted);
-if (!decryptResult.ok) {
-  console.error(`  [NovaPay]  ✗ Decryption failed: ${decryptResult.error}`);
-  process.exit(1);
-}
-
-const { instruction: receivedInstruction, signature: sigHex } = JSON.parse(
-  decryptResult.plaintext,
-) as { instruction: SettlementInstruction; signature: string };
-
-const receivedSig = Buffer.from(sigHex, "hex");
-const receivedBytes = Buffer.from(JSON.stringify(receivedInstruction), "utf8");
-
-// 3c. Verify ML-DSA-65 signature
-const sigValid = dsaSigner.verify(
-  receivedBytes,
-  receivedSig,
-  meridianDsaKeys.publicKey,
-  "ml-dsa-65",
-);
-
-const keysMatch = encap.combinedKey.equals(decap.combinedKey);
-const payloadMatch =
-  receivedInstruction.instructionId === INSTRUCTION.instructionId &&
-  receivedInstruction.notionalEur === INSTRUCTION.notionalEur;
-
-console.log(
-  `   keys=${keysMatch ? "✓" : "✗"}  payload=${payloadMatch ? "✓" : "✗"}  ML-DSA-65=${sigValid ? "✓" : "✗"}`,
-);
-if (sigValid) {
-  console.log(`\n   ✓ Instruction authenticated — ML-DSA-65 (FIPS 204)`);
-  console.log(
-    `     ${receivedInstruction.instructionId}  €${receivedInstruction.notionalEur.toLocaleString()} ${receivedInstruction.currencyPair} @ ${receivedInstruction.fxRate}  ${receivedInstruction.swiftRef}\n`,
+const envelope = encapsulateForBank(directory, INSTRUCTION.receivingBank.bic);
+const derive = (key: Buffer) =>
+  Buffer.from(
+    hkdfSync(
+      "sha256",
+      key,
+      HKDF_SALT,
+      `quantum-safe-payment-v1:${INSTRUCTION_ID}`,
+      32,
+    ),
   );
-} else {
-  console.error("   ✗ Signature verification failed — aborting settlement");
-  process.exit(1);
-}
-
-// ===========================================================================
-// Phase 4 — Settlement Committee Authorization (3-of-3)
-// ===========================================================================
+const encrypted = encrypt(
+  derive(envelope.combinedKey),
+  JSON.stringify({
+    instruction: INSTRUCTION,
+    signingHandle: signing.handle,
+    signature: Buffer.from(signature).toString("base64"),
+  }),
+);
+const recovered = receiver.decapsulate(
+  envelope.handle,
+  envelope.x25519EphemeralPublicKeyDer,
+  envelope.kyberCiphertext,
+);
+const plaintext = tryDecrypt(derive(recovered), encrypted);
+assert(plaintext.ok, "Envelope authentication failed");
+const received = JSON.parse(plaintext.plaintext) as {
+  instruction: SettlementInstruction;
+  signingHandle: string;
+  signature: string;
+};
+const registeredSender = directory.resolve(
+  INSTRUCTION.originatingBank.bic,
+  "instruction-signing",
+  received.signingHandle,
+);
+assert.equal(
+  received.instruction.originatingBank.bic,
+  registeredSender.subject,
+);
+assert.equal(received.instruction.receivingBank.bic, receiver.subject);
+assert(
+  dsaSigner.verify(
+    Buffer.from(JSON.stringify(received.instruction)),
+    Buffer.from(received.signature, "base64"),
+    Buffer.from(registeredSender.publicKey, "base64"),
+    "ml-dsa-65",
+  ),
+);
+assert.deepEqual(received.instruction, INSTRUCTION);
+console.log(
+  "Receiver decrypted the envelope and verified the instruction under the rotated ML-DSA-65 key",
+);
 
 section("Phase 4 — Settlement committee: 3-of-3 MPC authorization");
 
@@ -358,96 +277,4 @@ if (authorized) {
   process.exit(1);
 }
 
-// ===========================================================================
-// Security Properties Demo
-// ===========================================================================
-
-section("Security properties — attack scenarios");
-
-// --- Scenario 1: Tampered ciphertext (AES-GCM auth tag fails) ---
-console.log("   1. tampered ciphertext");
-const tamperedEnc: Encrypted = {
-  ...encrypted,
-  ciphertext: encrypted.ciphertext
-    .replace("a", "b")
-    .replace(/^(.{1,8})/, (m) => m.split("").reverse().join("")),
-};
-const tamperResult = tryDecrypt(aesKeyRecovered, tamperedEnc);
-console.log(
-  `      tryDecrypt: ${tamperResult.ok ? "✗ SHOULD HAVE FAILED" : "✓ " + tamperResult.error.split(":")[0]}\n`,
-);
-
-// --- Scenario 2: Valid ciphertext, tampered signature bytes ---
-console.log("   2. tampered signature (byte 42 flipped)");
-const tamperedSig = new Uint8Array(sigResult.signature);
-tamperedSig.set([tamperedSig[42]! ^ 0xff], 42); // flip byte 42
-const tamperedSigValid = dsaSigner.verify(
-  receivedBytes,
-  tamperedSig,
-  meridianDsaKeys.publicKey,
-  "ml-dsa-65",
-);
-console.log(
-  `      ML-DSA-65 verify: ${!tamperedSigValid ? "✓ false" : "✗ SHOULD HAVE REJECTED"}\n`,
-);
-
-// --- Scenario 3: Wrong KEM private key → different combined key → decrypt fails ---
-console.log("   3. wrong Hybrid KEM private key");
-const attackerKemKeys = hybridKem.generateKeyPairs();
-const attackerDecap = hybridKem.decapsulate(
-  attackerKemKeys.x25519.privateKey, // wrong X25519
-  attackerKemKeys.kyber.secretKey, // wrong ML-KEM
-  encap.x25519EphemeralPublicKeyDer,
-  encap.kyberCiphertext,
-);
-const attackerAesKey = Buffer.from(
-  hkdfSync(
-    "sha256",
-    attackerDecap.combinedKey,
-    HKDF_SALT,
-    `quantum-safe-payment-v1:${INSTRUCTION_ID}`,
-    32,
-  ),
-);
-const attackerDecrypt = tryDecrypt(attackerAesKey, encrypted);
-console.log(
-  `      tryDecrypt (wrong KEM): ${attackerDecrypt.ok ? "✗ SHOULD HAVE FAILED" : "✓ " + attackerDecrypt.error.split(":")[0]}\n`,
-);
-
-// --- Scenario 4: Missing 1 of 3 authorization shares ---
-console.log("   4. only 2-of-3 shares submitted");
-const partialComputationId = `qsaf-partial-${INSTRUCTION_ID}`;
-shares
-  .slice(0, 2)
-  .forEach((s) => mpcEngine.submitShare(partialComputationId, s));
-let partialAuthorized = true;
-try {
-  mpcEngine.compute(partialComputationId, "sum");
-} catch {
-  partialAuthorized = false;
-}
-console.log(
-  `      compute(2 shares): ${!partialAuthorized ? "✓ incomplete share set — refused" : "✗ SHOULD NOT HAVE AUTHORIZED"}\n`,
-);
-
-// ===========================================================================
-// Summary
-// ===========================================================================
-
-section("Summary");
-console.log("   ✓ Phase 1  Key ceremony complete");
-console.log(
-  "   ✓ Phase 2  Instruction signed (ML-DSA-65) + encrypted (Hybrid KEM + AES-256-GCM)",
-);
-console.log("   ✓ Phase 3  Decrypted and authenticated");
-console.log("   ✓ Phase 4  Settlement authorized — 3/3 officer quorum met");
-console.log("\n   ✓ All 4 security property tests passed\n");
-console.log(
-  "   NIST FIPS 203 (ML-KEM)  https://csrc.nist.gov/pubs/fips/203/final",
-);
-console.log(
-  "   NIST FIPS 204 (ML-DSA)  https://csrc.nist.gov/pubs/fips/204/final",
-);
-console.log(
-  "   RFC 5869 (HKDF)         https://datatracker.ietf.org/doc/html/rfc5869\n",
-);
+//
