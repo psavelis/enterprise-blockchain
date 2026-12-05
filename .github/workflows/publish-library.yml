@@ -17,6 +17,9 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
+    outputs:
+      revision: ${{ steps.pack.outputs.revision }}
+      sha384: ${{ steps.pack.outputs.sha384 }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -28,7 +31,8 @@ jobs:
       - run: npm ci
       - run: npm run verify
       - run: node --test tests/release/sdk-release.test.mjs
-      - name: Build and pack the SDK
+      - id: pack
+        name: Build and pack the SDK
         run: node scripts/sdk-release.mjs pack "$RUNNER_TEMP/sdk"
       - uses: actions/upload-artifact@v4
         with:
@@ -53,6 +57,8 @@ jobs:
           path: ${{ runner.temp }}/sdk
       - run: node scripts/sdk-release.mjs sign "$RUNNER_TEMP/sdk"
         env:
+          SDK_BUILT_REVISION: ${{ needs.build.outputs.revision }}
+          SDK_BUILT_SHA384: ${{ needs.build.outputs.sha384 }}
           SDK_RELEASE_PRIVATE_KEY_PEM: ${{ secrets.SDK_RELEASE_PRIVATE_KEY_PEM }}
       - uses: actions/upload-artifact@v4
         with:
@@ -63,10 +69,16 @@ jobs:
   stage:
     needs: sign
     runs-on: ubuntu-latest
+    container: debian:trixie-slim
     environment: sdk-staging
     outputs:
       sha384: ${{ steps.install.outputs.sha384 }}
     steps:
+      - name: Install the staging TLS provider and runner tools
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates curl git openssl xz-utils
+          openssl version -a
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
@@ -77,11 +89,19 @@ jobs:
         with:
           name: sdk-signed
           path: ${{ runner.temp }}/sdk
+      - name: Install the locked test harness in the source checkout
+        run: npm ci --ignore-scripts
       - id: install
         name: Verify the signed tarball and exercise a clean consumer
         env:
           SDK_RELEASE_POLICY: ${{ vars.SDK_RELEASE_POLICY }}
         run: node scripts/sdk-release.mjs stage "$RUNNER_TEMP/sdk"
+
+      - name: Install the accepted runtime to a new staging directory
+        env:
+          SDK_RELEASE_POLICY: ${{ vars.SDK_RELEASE_POLICY }}
+          SDK_STAGED_SHA384: ${{ steps.install.outputs.sha384 }}
+        run: node scripts/sdk-release.mjs install "$RUNNER_TEMP/sdk" "$RUNNER_TEMP/verified-staging"
 
   promote:
     needs: stage

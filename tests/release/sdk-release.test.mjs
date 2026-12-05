@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { generateKeyPairSync } from "node:crypto";
+import { createHash, generateKeyPairSync } from "node:crypto";
 import {
   mkdirSync,
   mkdtempSync,
@@ -38,7 +38,21 @@ test("staging and promotion enforce independently provisioned release policy", (
     execFileSync("tar", ["-czf", join(dir, filename), "package/package.json"], {
       cwd: scratch,
     });
-    signArtifact(dir, key);
+    const receipt = {
+      revision: revision(),
+      sha384: createHash("sha384")
+        .update(readFileSync(join(dir, filename)))
+        .digest("hex"),
+    };
+    assert.throws(
+      () => signArtifact(dir, key, { ...receipt, revision: "0".repeat(40) }),
+      /build revision mismatch/,
+    );
+    assert.throws(
+      () => signArtifact(dir, key, { ...receipt, sha384: "0".repeat(96) }),
+      /differs from the build receipt/,
+    );
+    signArtifact(dir, key, receipt);
   };
   const first = join(scratch, "first"),
     rotated = join(scratch, "rotation");
@@ -93,6 +107,12 @@ test("staging and promotion enforce independently provisioned release policy", (
     /exact digest/,
   );
   assert.throws(() => stageOrPromote("dry-run", first, policy), /exact digest/);
+  const destination = join(scratch, "deployment");
+  assert.throws(
+    () => stageOrPromote("install", first, policy, undefined, destination),
+    /exact digest/,
+  );
+  assert.throws(() => readFileSync(join(destination, "payment.js")), /ENOENT/);
   const archive = join(first, filename),
     tampered = Buffer.from(active.bytes);
   tampered[0] ^= 1;

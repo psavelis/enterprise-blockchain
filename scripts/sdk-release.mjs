@@ -9,7 +9,8 @@ import {
 } from "node:crypto";
 import {
   appendFileSync,
-  copyFileSync,
+  renameSync,
+  rmdirSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -17,8 +18,10 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+
+import { stripTypeScriptTypes } from "node:module";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 export const packageName = "@psavelis/enterprise-blockchain";
@@ -53,6 +56,7 @@ export function pack(directory) {
     "",
     "Commit all source changes before packing",
   );
+  const buildRevision = revision();
   mkdirSync(directory);
   run("npm", ["run", "prepublishOnly", "-w", packageName]);
   const [record] = JSON.parse(
@@ -68,6 +72,15 @@ export function pack(directory) {
   );
   assert.equal(record.name, packageName);
   assert.equal(record.filename, filenameFor(packageVersion()));
+  assert.equal(
+    revision(),
+    buildRevision,
+    "Build revision changed while packing",
+  );
+  return {
+    revision: buildRevision,
+    sha384: sha384(readFileSync(join(directory, record.filename))),
+  };
 }
 
 export function anchor(key) {
@@ -76,10 +89,16 @@ export function anchor(key) {
   return { id: sha384(der), spki: der.toString("base64"), status: "active" };
 }
 
-export function signArtifact(directory, privateKey) {
+export function signArtifact(directory, privateKey, built) {
   const version = packageVersion(),
     filename = filenameFor(version);
   const bytes = readFileSync(join(directory, filename));
+  assert.equal(built?.revision, revision(), "Archive build revision mismatch");
+  assert.equal(
+    built.sha384,
+    sha384(bytes),
+    "Archive differs from the build receipt",
+  );
   const metadata = JSON.parse(
     execFileSync("tar", ["-xzOf", "-", "package/package.json"], {
       input: bytes,
@@ -92,10 +111,10 @@ export function signArtifact(directory, privateKey) {
     domain,
     package: packageName,
     version,
-    revision: revision(),
+    revision: built.revision,
     filename,
     size: bytes.length,
-    sha384: sha384(bytes),
+    sha384: built.sha384,
     algorithm,
     signer: anchor(createPublicKey(privateKey)).id,
   };
@@ -144,9 +163,155 @@ export function verifyArtifact(directory, policy) {
   return { manifest, bytes };
 }
 
-export function stageOrPromote(operation, directory, policy, stagedDigest) {
+function fromCommit(revision, path) {
+  return execFileSync("git", ["show", revision + ":" + path], {
+    cwd: root,
+    encoding: "utf8",
+    maxBuffer: 32 * 1024 * 1024,
+  });
+}
+
+function installSdk(directory, manifest) {
+  const sourceLock = JSON.parse(
+    fromCommit(manifest.revision, "package-lock.json"),
+  ).packages;
+  const { dependencies } = JSON.parse(
+    fromCommit(
+      manifest.revision,
+      "packages/enterprise-blockchain/package.json",
+    ),
+  );
+  const overrides = Object.fromEntries(
+    Object.keys(dependencies).map((name) => [
+      name,
+      sourceLock["node_modules/" + name].version,
+    ]),
+  );
+  writeFileSync(
+    join(directory, "package.json"),
+    JSON.stringify({
+      name: "staging-sdk-consumer",
+      private: true,
+      type: "module",
+      overrides,
+    }),
+  );
+  run(
+    "npm",
+    [
+      "install",
+      "--ignore-scripts",
+      "--no-audit",
+      "--no-fund",
+      "./" + manifest.filename,
+    ],
+    directory,
+  );
+  const installed = readJson(join(directory, "package-lock.json")).packages;
+  const pinned = new Set(
+    Object.entries(sourceLock)
+      .filter(([, pkg]) => pkg.integrity)
+      .map(([path, pkg]) =>
+        [path.split("node_modules/").at(-1), pkg.version, pkg.integrity].join(
+          ":",
+        ),
+      ),
+  );
+  for (const [path, pkg] of Object.entries(installed)) {
+    if (path === "" || path === "node_modules/" + packageName) continue;
+    const name = path.split("node_modules/").at(-1);
+    assert.ok(
+      pkg.integrity && pinned.has([name, pkg.version, pkg.integrity].join(":")),
+      "Consumer dependency differs from source lock: " + path,
+    );
+  }
+  // The operator entry points come from the Git objects pinned by the signed release.
+  for (const name of ["index", "staging", "staging-transport"]) {
+    const source = fromCommit(
+      manifest.revision,
+      "examples/quantum-safe-payment/" + name + ".ts",
+    );
+    writeNew(
+      join(directory, name === "index" ? "payment.js" : name + ".js"),
+      stripTypeScriptTypes(source, { mode: "transform" }),
+    );
+  }
+  run(
+    process.execPath,
+    ["--input-type=module", "-e", "import './staging.js'"],
+    directory,
+  );
+}
+
+function exerciseStage(directory, manifest) {
+  const fixture = join(directory, "checks");
+  const paths = [
+    "tests/staging-payment.e2e.ts",
+    "tests/fixtures/staging-fixture-sdk.ts",
+    "tests/fixtures/staging-custody-fixture.ts",
+    "tests/fixtures/test-bank-agent.ts",
+    "examples/hybrid-kem-settlement/test-payment-hops.mjs",
+    "examples/hybrid-kem-settlement/test-certificate-authority.mjs",
+    "examples/kyber-kem-key-exchange/consumer-check.mjs",
+    ...[
+      "index.ts",
+      "local-demo.ts",
+      "officer.ts",
+      "staging.ts",
+      "staging-transport.ts",
+    ].map((name) => "examples/quantum-safe-payment/" + name),
+  ];
+  for (const path of paths) {
+    const dest = join(fixture, path);
+    mkdirSync(dirname(dest), { recursive: true });
+    writeNew(dest, fromCommit(manifest.revision, path));
+  }
+  // The primitive fixture reads its adjacent lock to log the two installed versions.
+  writeNew(
+    join(fixture, "examples/kyber-kem-key-exchange/package-lock.json"),
+    readFileSync(join(directory, "package-lock.json")),
+  );
+  run(
+    process.execPath,
+    ["examples/kyber-kem-key-exchange/consumer-check.mjs"],
+    fixture,
+  );
+  const env = {
+    ...process.env,
+    NODE_ENV: "test",
+    PAYMENT_PACKED_SDK: "1",
+    PAYMENT_TEST_TSX: import.meta.resolve("tsx"),
+    PAYMENT_TEST_ENTRY: join(directory, "payment.js"),
+  };
+  for (const profile of ["commercial", "cnsa-2.0"])
+    run(
+      process.execPath,
+      ["examples/quantum-safe-payment/index.ts", "--profile=" + profile],
+      fixture,
+      { env },
+    );
+  run(
+    process.execPath,
+    [
+      "--import",
+      env.PAYMENT_TEST_TSX,
+      "--test",
+      "tests/staging-payment.e2e.ts",
+    ],
+    fixture,
+    { env },
+  );
+}
+
+export function stageOrPromote(
+  operation,
+  directory,
+  policy,
+  stagedDigest,
+  destination,
+) {
+  assert.ok(["stage", "install", "promote", "dry-run"].includes(operation));
   const { manifest, bytes } = verifyArtifact(directory, policy);
-  // Execute verifier and consumer fixtures from the release being evaluated.
   assert.equal(
     manifest.revision,
     revision(),
@@ -156,80 +321,39 @@ export function stageOrPromote(operation, directory, policy, stagedDigest) {
     assert.equal(
       manifest.sha384,
       stagedDigest,
-      "Promotion needs the exact digest accepted by staging",
+      "Promotion or installation needs the exact digest accepted by staging",
     );
-  const isolated = mkdtempSync(join(tmpdir(), "verified-sdk-"));
+  if (operation === "install")
+    assert.ok(destination, "Pass a new deployment directory");
+  const staging = operation === "stage" || operation === "install";
+  const isolated = mkdtempSync(
+    join(
+      operation === "install" ? dirname(resolve(destination)) : tmpdir(),
+      ".verified-sdk-",
+    ),
+  );
   try {
     const archive = join(isolated, manifest.filename);
     writeNew(archive, bytes);
-    if (operation === "stage") {
-      const sourceLock = readJson(join(root, "package-lock.json")).packages;
-      const dependencies = readJson(
-        join(root, "packages/enterprise-blockchain/package.json"),
-      ).dependencies;
-      const overrides = Object.fromEntries(
-        Object.keys(dependencies).map((name) => [
-          name,
-          sourceLock["node_modules/" + name].version,
-        ]),
-      );
-      writeFileSync(
-        join(isolated, "package.json"),
-        JSON.stringify({
-          name: "staging-sdk-consumer",
-          overrides,
-          private: true,
-          type: "module",
-        }),
-      );
-      run(
-        "npm",
-        [
-          "install",
-          "--ignore-scripts",
-          "--no-audit",
-          "--no-fund",
-          "./" + manifest.filename,
-        ],
-        isolated,
-      );
-      const installed = readJson(join(isolated, "package-lock.json")).packages;
-      const pinned = new Set(
-        Object.entries(sourceLock)
-          .filter(([, pkg]) => pkg.integrity)
-          .map(([path, pkg]) =>
-            [
-              path.split("node_modules/").at(-1),
-              pkg.version,
-              pkg.integrity,
-            ].join(":"),
-          ),
-      );
-      for (const [path, pkg] of Object.entries(installed)) {
-        if (path === "" || path === "node_modules/" + packageName) continue;
-        const name = path.split("node_modules/").at(-1);
-        assert.ok(
-          pkg.integrity &&
-            pinned.has([name, pkg.version, pkg.integrity].join(":")),
-          "Consumer dependency differs from source lock: " + path,
+    if (staging) {
+      installSdk(isolated, manifest);
+      if (operation === "stage") exerciseStage(isolated, manifest);
+      else {
+        writeNew(
+          join(isolated, "installed-release.json"),
+          JSON.stringify(manifest, null, 2) + "\n",
         );
+        // Reserve a new destination only after all validation. Rename the complete
+        // installation over our empty reservation on the same POSIX filesystem.
+        mkdirSync(destination, { mode: 0o700 });
+        try {
+          renameSync(isolated, destination);
+        } catch (error) {
+          rmdirSync(destination);
+          throw error;
+        }
       }
-      copyFileSync(
-        join(root, "examples/kyber-kem-key-exchange/consumer-check.mjs"),
-        join(isolated, "consumer-check.mjs"),
-      );
-      run(process.execPath, ["consumer-check.mjs"], isolated);
-      for (const name of ["index.ts", "officer.ts", "local-demo.ts"])
-        copyFileSync(
-          join(root, "examples/quantum-safe-payment", name),
-          join(isolated, name),
-        );
-      for (const profile of ["commercial", "cnsa-2.0"])
-        run(process.execPath, ["index.ts", "--profile=" + profile], isolated, {
-          env: { ...process.env, PAYMENT_PACKED_SDK: "1" },
-        });
     } else {
-      assert.ok(["dry-run", "promote"].includes(operation));
       run(
         "npm",
         [
@@ -252,17 +376,30 @@ export function stageOrPromote(operation, directory, policy, stagedDigest) {
 }
 
 function main() {
-  const [op, dir] = process.argv.slice(2);
+  const [op, dir, destination] = process.argv.slice(2);
   assert.ok(dir, "Pass an SDK artifact directory");
   const directory = resolve(dir);
-  if (op === "pack") return pack(directory);
+  if (op === "pack") {
+    const receipt = pack(directory);
+    console.log(JSON.stringify(receipt));
+    if (process.env.GITHUB_OUTPUT)
+      appendFileSync(
+        process.env.GITHUB_OUTPUT,
+        "revision=" + receipt.revision + "\nsha384=" + receipt.sha384 + "\n",
+      );
+    return;
+  }
   if (op === "sign")
     return signArtifact(
       directory,
       createPrivateKey(process.env.SDK_RELEASE_PRIVATE_KEY_PEM || ""),
+      {
+        revision: process.env.SDK_BUILT_REVISION,
+        sha384: process.env.SDK_BUILT_SHA384,
+      },
     );
   assert.ok(
-    ["stage", "promote", "dry-run"].includes(op),
+    ["stage", "install", "promote", "dry-run"].includes(op),
     "Unknown release operation",
   );
   assert.ok(
@@ -274,6 +411,7 @@ function main() {
     directory,
     JSON.parse(process.env.SDK_RELEASE_POLICY),
     process.env.SDK_STAGED_SHA384,
+    destination,
   );
   if (op === "stage" && process.env.GITHUB_OUTPUT)
     appendFileSync(process.env.GITHUB_OUTPUT, "sha384=" + digest + "\n");
