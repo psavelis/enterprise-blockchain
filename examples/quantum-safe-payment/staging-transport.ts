@@ -132,6 +132,13 @@ async function verifyPeer(
     JSON.stringify({
       event: "payment-tls",
       peer: hop.peerName,
+      localAddress: socket.localAddress,
+      localPort: socket.localPort,
+      remoteAddress: socket.remoteAddress,
+      remotePort: socket.remotePort,
+      // The verifier opens this operator-provisioned status file for this
+      // transaction. Atomic rotation can replace the contents at the same path.
+      crlFile: hop.crlFile,
       purpose,
       runtime: process.version,
       openssl: process.versions.openssl,
