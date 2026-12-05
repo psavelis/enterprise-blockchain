@@ -35,9 +35,14 @@ test.describe("Results Page", () => {
   });
 
   test("should display proof details", async ({ page }) => {
-    await expect(page.getByText("Block Proof ID")).toBeVisible();
-    await expect(page.getByText("Transactions")).toBeVisible();
-    await expect(page.getByText("State Root")).toBeVisible();
+    const proof = page.getByTestId("proof-box");
+    await expect(
+      proof.getByText("Block Proof ID", { exact: true }),
+    ).toBeVisible();
+    await expect(
+      proof.getByText("Transactions", { exact: true }),
+    ).toBeVisible();
+    await expect(proof.getByText("State Root", { exact: true })).toBeVisible();
   });
 
   test("should display copy button for proof", async ({ page }) => {
