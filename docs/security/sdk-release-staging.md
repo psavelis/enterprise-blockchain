@@ -1,0 +1,39 @@
+# SDK staging and promotion
+
+The Publish Library workflow builds one tarball from the checked-out commit. The signing job reads the package name and version inside the archive and signs a v2 manifest containing the package, version, Git commit, filename, length and SHA-384 digest. The signer is identified by the SHA-384 fingerprint of its ML-DSA-87 SubjectPublicKeyInfo DER bytes. Staging and promotion each verify the detached signature and archive using their own release policy. Promotion also requires the digest output by the successful staging job.
+
+## Provision the release environments
+
+1. The repository maintainer restricts the `sdk-release-signing`, `sdk-staging` and `sdk-promotion` GitHub environments to reviewed refs and configures independent reviewers and environment administrators. Anyone able to change the workflow, its protected ref or the deployment policy controls the release boundary.
+2. The release signer provisions the signing environment secret `SDK_RELEASE_PRIVATE_KEY_PEM` with an ML-DSA-87 PKCS#8 key. The job reads this software-accessible key in memory. A validated non-exportable release signer requires vendor integration and attestation. The promotion environment supplies its own `NPM_TOKEN` for a separately authorized publication.
+3. The staging and promotion owners each provision their environment variable `SDK_RELEASE_POLICY` from the approved release record and their independently enrolled signer identities. Supply the full approved commit, the exact SDK version, and the signer roster. Replace the placeholders below. Retire a signer by changing its status to `revoked`. Retain only one entry per fingerprint. An unavailable policy, key mismatch or revoked signer blocks installation and promotion.
+4. On each approved advance, update the two deployment policies and retain their change history. Pinning the precise revision blocks older signed releases, including a different build carrying the same version. Restrict policy writes and environment rollbacks to the release authority. For a registry release, assign an unpublished version before building.
+
+```json
+{
+  "revision": "<approved 40-hex Git commit>",
+  "version": "<SDK version>",
+  "signers": [
+    {
+      "id": "<SHA-384 of SubjectPublicKeyInfo DER>",
+      "spki": "<base64 SubjectPublicKeyInfo DER>",
+      "status": "active"
+    }
+  ]
+}
+```
+
+## Exercise a local dry run
+
+Use a clean committed checkout, Node 24.18.0, npm and tar. Install the locked build dependencies with `npm ci`. The following commands run the trust regression checks, build and pack once, sign with a temporary local ML-DSA-87 key, install in a fresh consumer, run the cross-provider vectors and both payment profiles, then simulate npm publication from the identical bytes. Use a new output directory outside the checkout.
+
+```sh
+node --test tests/release/sdk-release.test.mjs
+npm run example:cnsa-payment-release -- /tmp/sdk-release-evidence
+```
+
+The `artifact/` subdirectory holds the tarball, `manifest.json` and `manifest.sig`. Its sibling `local-test-policy.json` contains the public test key and exact approved revision. This policy demonstrates local continuity only. Hosted deployments provision their policies through the protected environment. To independently repeat installation against an operator-enrolled policy, supply `SDK_RELEASE_POLICY` in the installer's process environment and run `node scripts/sdk-release.mjs stage /path/to/artifact` at the approved revision.
+
+## Run the hosted path
+
+Dispatch **Publish Library** on the reviewed ref with **Dry run** enabled. Its build, sign, stage and promote jobs transfer one immutable candidate between runners. Staging pins direct dependencies to the reviewed source lock and checks the version and integrity of every installed registry dependency. It installs a private copy of the verified bytes with lifecycle scripts disabled. A failed payment or vector check withholds the staging digest. Promotion downloads the signed artifact again, checks its own policy and staged digest, and invokes npm with the verified tarball. A version tag matching `v*.*.*`, or a manual dispatch with dry run disabled, selects actual publication. Merging into the default branch does not trigger this workflow.
