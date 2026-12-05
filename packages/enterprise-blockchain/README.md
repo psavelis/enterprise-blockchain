@@ -173,13 +173,13 @@ console.log("Total market exposure:", result.aggregate); // 150,000,000
 
 ### 6. HSM Envelope Encryption
 
-**Use case:** Encrypt sensitive data at rest with keys that never leave the HSM.
+**Use case:** Exercise envelope encryption with the in-process HSM simulator.
 
 ```typescript
 import { HsmClient } from "@psavelis/enterprise-blockchain/hsm";
 
 const hsm = new HsmClient();
-hsm.initialize({ slotId: "slot-1", label: "production-hsm" });
+hsm.initialize({ slotId: "slot-1", label: "software-demo" });
 
 // Generate a Key Encryption Key (KEK) inside the HSM
 hsm.generateSymmetricKey("master-kek");
@@ -209,7 +209,7 @@ console.log("Operations logged:", auditLog.length);
 
 ### 7. HSM Transaction Signing
 
-**Use case:** Sign blockchain transactions with audited, hardware-protected keys.
+**Use case:** Sign synthetic transactions with software-held keys and an audit log.
 
 ```typescript
 import { HsmClient } from "@psavelis/enterprise-blockchain/hsm";
@@ -442,6 +442,8 @@ Apache 2.0
 ## Bank keys
 
 The `/mpc` export includes `BankKeyDirectory` and `SoftwareBankKeyProvider` for signed bank key records and process-local signing and decapsulation handles. Device custody requires verification on the target hardware.
+
+The published `/hsm` entry point exports the in-memory HSM simulator. The optional native PKCS#11 adapter lives in the repository HSM module and supports classical operations. The PQ bank-key API is a software provider under `/mpc`.
 
 ## Ledger authorization
 
