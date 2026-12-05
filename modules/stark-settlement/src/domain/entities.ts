@@ -66,6 +66,8 @@ export const ASSET_CONFIGS: Record<AssetType, AssetConfig> = {
  * - Last STARK proof covering this account
  */
 export interface MirrorAccount {
+  /** Legacy accounts without an enrolled key cannot authorize debits. */
+  readonly spendingPublicKey?: string;
   /** Unique account identifier (UUID v4) */
   readonly id: string;
   /** External chain address (Solana pubkey, BTC address, or fiat account) */
@@ -115,6 +117,9 @@ export type TransactionStatus =
  * - Generates a base STARK proof upon acceptance
  */
 export interface LedgerTransaction {
+  readonly authorizationDigest?: string;
+  readonly proofId?: string;
+  readonly expiresAt?: number;
   /** Unique transaction identifier (UUID v4) */
   readonly txId: string;
   /** Transaction type */
@@ -148,6 +153,9 @@ export interface LedgerTransaction {
  * This is the canonical form for signature verification.
  */
 export interface TransactionPayload {
+  readonly ledgerId: string;
+  readonly expiresAt: number;
+  readonly metadata: Readonly<Record<string, string>>;
   readonly txId: string;
   readonly type: TransactionType;
   readonly fromAccountId: string | null;

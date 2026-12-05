@@ -48,9 +48,9 @@ NIST FIPS 203/204 compliant implementations demonstrating quantum-resistant patt
 
 ## STARK Settlement
 
-| Example                         | Technique                                                                                       |
-| ------------------------------- | ----------------------------------------------------------------------------------------------- |
-| `stark-cross-border-settlement` | Recursive STARK proofs with ML-DSA-65 signatures, multi-rail settlement (Solana, Bitcoin, fiat) |
+| Example                                                                                    | Technique                                                                      |
+| ------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------ |
+| [Account-authorized STARK settlement](../examples/stark-cross-border-settlement/README.md) | Enrolled ML-DSA-65 owner signs externally, replay returns the original receipt |
 
 ## Integration Sketches
 
