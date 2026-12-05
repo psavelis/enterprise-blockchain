@@ -141,3 +141,5 @@ export {
   defaultSignatureVerifier,
   defaultHasher,
 } from "./adapters.js";
+
+export { encodeSpendMessage, type SpendTerms } from "./spend-message.js";

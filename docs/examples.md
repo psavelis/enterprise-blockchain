@@ -97,6 +97,8 @@ npm run example:kyber-kem
 npm run example:hybrid-kem
 npm run example:quantum-safe-payment
 npm run example:quantum-safe-merkle-root-payment
+# Local EVM, shared vector and recipient-bound settlement (Foundry required)
+npm run example:p2mr-evm
 
 # STARK settlement
 npm run example:stark-settlement
@@ -108,3 +110,5 @@ npm run example:corda-rest
 ```
 
 Full command list in [package.json](../package.json).
+
+The [Merkle-root payment example](../examples/quantum-safe-merkle-root-payment/README.md) includes its v2 byte specification, shared vector and local EVM prerequisites.

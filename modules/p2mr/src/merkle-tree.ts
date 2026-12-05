@@ -6,7 +6,7 @@
  *
  * Construction algorithm:
  * 1. Each leaf = SHA-256(canonicalJSON(ScriptLeaf))
- * 2. Internal nodes = SHA-256(left || right)
+ * 2. Internal nodes = SHA-256(UTF-8(lowercaseHex(left) + lowercaseHex(right)))
  * 3. Odd leaf count: duplicate last leaf for balanced tree
  * 4. Root = final 32-byte hash (64 hex chars)
  */
@@ -168,13 +168,11 @@ export class MerkleTree {
       const currentLevel = this.#levels[level]!;
       const siblingIdx = idx % 2 === 0 ? idx + 1 : idx - 1;
 
-      // Handle case where sibling doesn't exist (odd number of nodes)
-      if (siblingIdx < currentLevel.length) {
-        proof.push({
-          hash: currentLevel[siblingIdx]!,
-          position: idx % 2 === 0 ? "right" : "left",
-        });
-      }
+      // At every level the last unpaired node is its own right sibling.
+      proof.push({
+        hash: currentLevel[siblingIdx] ?? currentLevel[idx]!,
+        position: idx % 2 === 0 ? "right" : "left",
+      });
 
       // Move to parent index
       idx = Math.floor(idx / 2);

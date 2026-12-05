@@ -115,8 +115,8 @@ class P2MRScriptInterpreter {
 
 ```
 1. Leaf hash = SHA-256(canonicalJSON(ScriptLeaf))
-2. Internal node = SHA-256(left || right)  // lexicographic sorting
-3. Odd leaf count: duplicate last leaf
+2. Internal node = SHA-256(ASCII(lowercaseHex(left) + lowercaseHex(right)))  // preserve order
+3. At every odd non-root level, duplicate the last node
 4. Root = final 32-byte hash (64 hex chars)
 ```
 
