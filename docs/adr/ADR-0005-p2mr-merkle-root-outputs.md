@@ -1,5 +1,7 @@
 # ADR-0005: P2MR (Pay-to-Merkle-Root) Quantum-Safe Outputs
 
+The [v2 wire format and settlement authority](../../examples/quantum-safe-merkle-root-payment/README.md) govern the implemented Merkle-root spend path. Existing untagged roots require operator migration planning.
+
 ## Status
 
 Accepted

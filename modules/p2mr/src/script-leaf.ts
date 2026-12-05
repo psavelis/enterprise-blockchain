@@ -89,7 +89,11 @@ export function validateScriptLeaf(leaf: ScriptLeaf): ValidationResult {
           error: "timelock requires exactly one public key hash",
         };
       }
-      if (typeof leaf.locktime !== "number" || leaf.locktime < 0) {
+      if (
+        typeof leaf.locktime !== "number" ||
+        !Number.isSafeInteger(leaf.locktime) ||
+        leaf.locktime < 0
+      ) {
         return {
           valid: false,
           error: "timelock requires a non-negative locktime",
@@ -106,7 +110,11 @@ export function validateScriptLeaf(leaf: ScriptLeaf): ValidationResult {
         };
       }
       const threshold = leaf.threshold ?? leaf.publicKeyHashes.length;
-      if (threshold < 1 || threshold > leaf.publicKeyHashes.length) {
+      if (
+        !Number.isSafeInteger(threshold) ||
+        threshold < 1 ||
+        threshold > new Set(leaf.publicKeyHashes).size
+      ) {
         return {
           valid: false,
           error: `threshold must be between 1 and ${leaf.publicKeyHashes.length}`,

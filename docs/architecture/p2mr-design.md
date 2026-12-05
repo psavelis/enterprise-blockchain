@@ -1,5 +1,7 @@
 # P2MR (Pay-to-Merkle-Root) Architecture
 
+The [v2 wire format and settlement authority](../../examples/quantum-safe-merkle-root-payment/README.md) govern the implemented Merkle-root spend path. Existing untagged roots require operator migration planning.
+
 BIP-360-inspired quantum-safe output pattern for enterprise blockchain platforms.
 
 ## Overview
@@ -232,12 +234,12 @@ class P2MRScriptInterpreter {
 
 ### Leaf Type Handlers
 
-| Type               | Verification Logic                                                |
-| ------------------ | ----------------------------------------------------------------- |
-| `ml-dsa-65-sig`    | Verify single ML-DSA-65 signature against public key              |
-| `timelock`         | Check `witness.timestamp >= leaf.locktime`, then verify signature |
-| `multisig-ml-dsa`  | Count valid signatures, ensure `count >= leaf.threshold`          |
-| `hsm-attested-sig` | Verify HSM attestation, then verify signature                     |
+| Type               | Verification Logic                                           |
+| ------------------ | ------------------------------------------------------------ |
+| `ml-dsa-65-sig`    | Verify single ML-DSA-65 signature against public key         |
+| `timelock`         | Check `verifierTime >= leaf.locktime`, then verify signature |
+| `multisig-ml-dsa`  | Count valid signatures, ensure `count >= leaf.threshold`     |
+| `hsm-attested-sig` | Verify HSM attestation, then verify signature                |
 
 ## Solidity Contract
 

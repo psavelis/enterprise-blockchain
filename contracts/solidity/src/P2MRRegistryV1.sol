@@ -16,6 +16,9 @@ import {
     ReentrancyGuardUpgradeable
 } from "@openzeppelin/contracts-upgradeable/utils/ReentrancyGuardUpgradeable.sol";
 
+import {ECDSA} from "@openzeppelin/contracts/utils/cryptography/ECDSA.sol";
+import {MessageHashUtils} from "@openzeppelin/contracts/utils/cryptography/MessageHashUtils.sol";
+
 /**
  * @title P2MRRegistryV1
  * @notice BIP-360-inspired Pay-to-Merkle-Root registry for quantum-safe outputs.
@@ -52,6 +55,7 @@ contract P2MRRegistryV1 is
     AccessControlUpgradeable,
     ReentrancyGuardUpgradeable
 {
+    bytes32 public constant VERIFIER_ROLE = keccak256("VERIFIER_ROLE");
     bytes32 public constant PAUSER_ROLE = keccak256("PAUSER_ROLE");
     bytes32 public constant RELAYER_ROLE = keccak256("RELAYER_ROLE");
 
@@ -288,7 +292,9 @@ contract P2MRRegistryV1 is
         bytes32 leafHash,
         bytes32[] calldata merkleProof,
         uint256 proofPositions,
-        address payable recipient
+        address payable recipient,
+        uint64 expiresAt,
+        bytes calldata decision
     ) external whenNotPaused nonReentrant onlyRole(RELAYER_ROLE) {
         P2MRRegistryStorage storage $ = _getP2MRRegistryStorage();
         P2MROutput storage output = $.outputs[outputId];
@@ -301,6 +307,11 @@ contract P2MRRegistryV1 is
         // Verify Merkle proof
         bytes32 computedRoot = _computeMerkleRoot(leafHash, merkleProof, proofPositions);
         require(computedRoot == output.merkleRoot, "invalid merkle proof");
+
+        require(block.timestamp <= expiresAt && expiresAt <= block.timestamp + 60, "decision expired or too long");
+        bytes32 digest = decisionDigest(outputId, leafHash, recipient, expiresAt);
+        address authority = ECDSA.recover(MessageHashUtils.toEthSignedMessageHash(digest), decision);
+        require(authority != msg.sender && hasRole(VERIFIER_ROLE, authority), "untrusted spend verifier");
 
         // Mark as spent
         output.spent = true;
@@ -399,6 +410,12 @@ contract P2MRRegistryV1 is
     // ---------------------------------------------------------------------------
     // Internal Functions
     // ---------------------------------------------------------------------------
+
+    function decisionDigest(bytes32 outputId, bytes32 leafHash, address recipient, uint64 expiresAt)
+        public view returns (bytes32)
+    {
+        return sha256(abi.encodePacked("P2MR_DECISION_V1", spendMessageV2(outputId, leafHash, recipient), expiresAt));
+    }
 
     function rootFormat(bytes32 outputId) external view returns (uint8) {
         return _getP2MRRegistryStorage().rootFormats[outputId];
