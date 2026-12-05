@@ -11,12 +11,23 @@ test.describe("Results Page", () => {
     await expect(page).toHaveURL(/\/results/, { timeout: 30_000 });
   });
 
-  test("should display Settlement Complete header", async ({ page }) => {
-    await expect(page.getByText("Settlement Complete")).toBeVisible();
+  test("should display Settlement receipt header", async ({ page }) => {
+    await expect(page.getByText("Settlement receipt")).toBeVisible();
   });
 
-  test("should display Verified badge", async ({ page }) => {
-    await expect(page.getByText("Verified", { exact: true })).toBeVisible();
+  test("should label the mock receipt and its simulated rail", async ({
+    page,
+  }) => {
+    await expect(page.getByTestId("receipt-status")).toHaveText("Simulated");
+    await expect(page.getByTestId("proof-verification-status")).toHaveText(
+      /Proof simulation/,
+    );
+    await expect(
+      page.getByText("Simulated rail", { exact: true }),
+    ).toBeVisible();
+    await expect(
+      page.getByText(/Verified \(ML-DSA-65\)|Proof verified/),
+    ).toHaveCount(0);
   });
 
   test("should display STARK Block Proof section", async ({ page }) => {
@@ -48,13 +59,13 @@ test.describe("Results Page", () => {
   test("should display Post-Quantum Signature status", async ({ page }) => {
     await expect(page.getByText("Post-Quantum Signature")).toBeVisible();
     await expect(
-      page.getByText(/Verified.*ML-DSA|ML-DSA/).first(),
+      page.getByText("Signature check not performed", { exact: true }),
     ).toBeVisible();
   });
 
   test("should display MPC/HSM status", async ({ page }) => {
     await expect(page.getByText("MPC/HSM Status")).toBeVisible();
-    await expect(page.getByText("Active")).toBeVisible();
+    await expect(page.getByText("Inactive", { exact: true })).toBeVisible();
   });
 
   test("should display Start New Settlement button", async ({ page }) => {
@@ -86,7 +97,7 @@ test.describe("Results Page", () => {
   test("should be responsive on mobile viewport", async ({ page }) => {
     await page.setViewportSize({ width: 375, height: 667 });
 
-    await expect(page.getByText("Settlement Complete")).toBeVisible();
+    await expect(page.getByText("Settlement receipt")).toBeVisible();
     await expect(page.getByText("STARK Block Proof")).toBeVisible();
     await expect(
       page.getByRole("button", { name: /Start New Settlement/i }),

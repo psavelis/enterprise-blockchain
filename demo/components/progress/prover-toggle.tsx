@@ -34,7 +34,7 @@ export function ProverToggle({
             </div>
             <p className="text-sm text-muted-foreground">
               {checked
-                ? "Generating cryptographic STARK proofs via Stone prover"
+                ? "Verifying the enrolled debit with the local Stone verifier"
                 : "Using simulated proofs for fast demo"}
             </p>
           </div>
