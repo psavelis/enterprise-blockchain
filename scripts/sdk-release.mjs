@@ -173,7 +173,7 @@ export function stageOrPromote(operation, directory, policy, stagedDigest) {
           sourceLock["node_modules/" + name].version,
         ]),
       );
-      writeNew(
+      writeFileSync(
         join(isolated, "package.json"),
         JSON.stringify({
           name: "staging-sdk-consumer",
