@@ -118,3 +118,7 @@ npm run example:corda-rest
 Full command list in [package.json](../package.json).
 
 The [Merkle-root payment example](../examples/quantum-safe-merkle-root-payment/README.md) includes its v2 byte specification, shared vector and local EVM prerequisites.
+
+### Verify a Stone debit proof
+
+Run `npm run example:stark-settlement -- --real-prover` to verify a genuine local proof before simulated fiat posting. [Prerequisites, trust profile and fixture](../examples/stone-verification/README.md).

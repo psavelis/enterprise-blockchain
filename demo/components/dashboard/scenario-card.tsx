@@ -32,7 +32,7 @@ const scenarioConfig = {
   "cross-border-fx": {
     title: "Cross-Border FX Settlement",
     description:
-      "€50M EUR/JPY settlement through correspondent banks with ML-DSA-65 signatures, Hybrid KEM encryption, and 3-of-3 MPC authorization.",
+      "Simulate a cross-border payment or verify the enrolled debit using the local Stone verifier and the simulated fiat rail.",
     Icon: Globe,
   },
   "mpc-auction": {

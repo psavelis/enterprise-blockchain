@@ -166,7 +166,10 @@ export {
   StoneProofAdapter,
   createStoneProofAdapter,
 } from "./infrastructure/adapters/stone-proof-adapter.js";
-export type { StoneProofAdapterConfig } from "./infrastructure/adapters/stone-proof-adapter.js";
+export type {
+  StoneProofAdapterConfig,
+  StoneVerificationProfile,
+} from "./infrastructure/adapters/stone-proof-adapter.js";
 
 // External Chains
 export {
@@ -240,22 +243,8 @@ import {
 } from "./infrastructure/adapters/dilithium-adapter.js";
 import { InMemoryAuditLog } from "./infrastructure/adapters/audit-adapter.js";
 
-/**
- * Context containing all dependencies for the settlement layer.
- *
- * Follows dependency injection pattern for testability.
- */
-export interface SettlementContext {
-  readonly clock: ClockPort;
-  readonly ledgerStore: LedgerPersistencePort;
-  readonly outboxStore: OutboxPort;
-  readonly offsetStore: OffsetTrackingPort;
-  readonly starkProver: StarkProofGeneratorPort;
-  readonly dilithium: DilithiumSigningPort;
-  readonly transactionSigning: TransactionSigningPort;
-  readonly auditLog: AuditPort;
-  readonly events: EventEmitterPort;
-}
+export type { SettlementContext } from "./domain/ports.js";
+import type { SettlementContext } from "./domain/ports.js";
 
 /**
  * Options for creating a settlement context.
@@ -352,6 +341,7 @@ export interface ProductionContextOptions extends Omit<
   CreateContextOptions,
   "tier1BatchSize" | "tier2BatchSize"
 > {
+  stoneProfile?: import("./infrastructure/adapters/stone-proof-adapter.js").StoneVerificationProfile;
   /** Stone prover gRPC endpoint (default: localhost:10000) */
   proverEndpoint?: string;
   /** Path to compiled Cairo artifacts (default: ./cairo/artifacts) */
@@ -383,6 +373,7 @@ export function createProductionContext(
       });
     } else {
       starkProver = new StoneProofAdapter(clock, {
+        ...(options.stoneProfile ? { profile: options.stoneProfile } : {}),
         proverEndpoint: options.proverEndpoint ?? "localhost:10000",
         cairoArtifactsPath: options.cairoArtifactsPath ?? "./cairo/artifacts",
         tier1BatchSize: 128,

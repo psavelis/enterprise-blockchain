@@ -1,6 +1,6 @@
 "use client";
 
-import { Copy, Check, CheckCircle } from "lucide-react";
+import { Copy, Check } from "lucide-react";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { useCopyClipboard } from "@/hooks/use-copy-clipboard";
@@ -57,7 +57,9 @@ export function RailConfirmation({ rail, data }: RailConfirmationProps) {
         <CardTitle className="text-base flex items-center gap-2">
           <span className="text-xl">{config.icon}</span>
           {config.title}
-          <CheckCircle className="w-4 h-4 text-green-400 ml-auto" />
+          <span className="ml-auto text-xs font-normal text-muted-foreground">
+            Simulated rail
+          </span>
         </CardTitle>
       </CardHeader>
       <CardContent className="space-y-3">

@@ -1,8 +1,13 @@
 import { createHmac, randomBytes, timingSafeEqual } from "crypto";
 
 // Secret key - in production, use env var
+// Next can load each route in a separate module graph within the same local server.
+const localProcess = globalThis as typeof globalThis & {
+  settlementSessionSecret?: string;
+};
 const SECRET_KEY =
-  process.env.SESSION_SECRET || randomBytes(32).toString("hex");
+  process.env.SESSION_SECRET ||
+  (localProcess.settlementSessionSecret ??= randomBytes(32).toString("hex"));
 
 export interface SecureSession {
   id: string;

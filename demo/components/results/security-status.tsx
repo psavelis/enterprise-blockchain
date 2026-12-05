@@ -41,7 +41,9 @@ export function SecurityStatus({ pqVerified, mpcActive }: SecurityStatusProps) {
               )}
             >
               {pqVerified && <Check className="w-3 h-3" />}
-              {pqVerified ? "Verified (ML-DSA-65)" : "Pending"}
+              {pqVerified
+                ? "Verified (ML-DSA-65)"
+                : "Signature check not performed"}
             </p>
           </div>
         </CardContent>

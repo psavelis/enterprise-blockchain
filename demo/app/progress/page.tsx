@@ -16,6 +16,7 @@ export default function ProgressPage() {
   const {
     token,
     status,
+    error,
     currentStep,
     stepProgress,
     logs,
@@ -62,7 +63,7 @@ export default function ProgressPage() {
         <div className="text-center py-16">
           <h2 className="text-2xl font-bold text-red-400 mb-4">Error</h2>
           <p className="text-muted-foreground mb-6">
-            Something went wrong during settlement
+            {error ?? "Settlement could not complete."}
           </p>
           <button
             onClick={() => {
