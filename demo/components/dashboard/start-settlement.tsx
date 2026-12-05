@@ -49,7 +49,7 @@ export function StartSettlement({
                 <Zap className="w-4 h-4 text-yellow-500" />
               )}
               <span className="text-sm">
-                {useRealProver ? "Real Stone Prover" : "Mock Prover"}
+                {useRealProver ? "Local Stone verifier" : "Mock Prover"}
               </span>
               <Badge
                 variant={useRealProver ? "default" : "secondary"}
@@ -67,7 +67,7 @@ export function StartSettlement({
           </div>
           <p className="text-xs text-muted-foreground">
             {useRealProver
-              ? "Generate cryptographic STARK proofs (requires Stone prover)"
+              ? "Verify the enrolled cross-border FX debit on the simulated fiat rail"
               : "Use simulated proofs for faster demo experience"}
           </p>
         </div>

@@ -2,7 +2,7 @@
 
 import { useEffect } from "react";
 import { useRouter } from "next/navigation";
-import { CheckCircle, ArrowRight } from "lucide-react";
+import { ArrowRight, FileText } from "lucide-react";
 import { Container } from "@/components/layout/container";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -36,6 +36,19 @@ export default function ResultsPage() {
     );
   }
 
+  const proof = result.blockProof;
+  const report =
+    proofReport?.proofId === proof.id &&
+    proofReport.proofHex === proof.proof &&
+    proofReport.stateRoot === proof.stateRoot &&
+    proofReport.txCount === proof.txCount &&
+    proofReport.rail === rail
+      ? proofReport
+      : null;
+  const verified =
+    report?.proverType === "stone" && report.verificationResult === "VALID";
+  const simulated =
+    report?.proverType === "mock" && report.verificationResult === "SIMULATED";
   const railData = result.rails[rail];
 
   return (
@@ -43,31 +56,43 @@ export default function ResultsPage() {
       <div className="space-y-8">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-3">
-            <div className="w-12 h-12 rounded-full bg-green-500/20 flex items-center justify-center">
-              <CheckCircle className="w-6 h-6 text-green-400" />
+            <div className="w-12 h-12 rounded-full bg-secondary flex items-center justify-center">
+              <FileText className="w-6 h-6 text-muted-foreground" />
             </div>
             <div>
-              <h1 className="text-2xl font-bold">Settlement Complete</h1>
+              <h1 className="text-2xl font-bold">Settlement receipt</h1>
               <p className="text-muted-foreground">
-                All proofs verified and settlement confirmed
+                {verified
+                  ? "The local Stone verifier accepted the enrolled debit proof."
+                  : simulated
+                    ? "The mock prover generated this demonstration receipt."
+                    : "A matching, successful proof report is unavailable."}
               </p>
             </div>
           </div>
           <Badge
-            variant="outline"
-            className="border-green-500/50 text-green-400"
+            data-testid="receipt-status"
+            variant={verified ? "success" : "secondary"}
           >
-            Verified
+            {verified
+              ? "Proof verified"
+              : simulated
+                ? "Simulated"
+                : "Unverified"}
           </Badge>
         </div>
 
-        <ProofBox proof={result.blockProof} proofReport={proofReport} />
+        <ProofBox proof={result.blockProof} proofReport={report} />
 
         {railData && <RailConfirmation rail={rail} data={railData} />}
 
         <SecurityStatus
-          pqVerified={result.security.pqVerified}
-          mpcActive={result.security.mpcActive}
+          pqVerified={
+            report?.proverType === "stone" && result.security.pqVerified
+          }
+          mpcActive={
+            report?.proverType === "stone" && result.security.mpcActive
+          }
         />
 
         <div className="flex justify-center pt-4">

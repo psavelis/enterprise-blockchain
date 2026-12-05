@@ -101,29 +101,7 @@ Compiled artifacts are written to `artifacts/` directory.
 
 ## Integration
 
-The compiled Cairo programs are loaded by the Stone prover adapter:
-
-```typescript
-import { StoneProofAdapter } from "./infrastructure/adapters/stone-proof-adapter";
-
-const adapter = new StoneProofAdapter(clock, {
-  cairoArtifactsPath: "./cairo/artifacts",
-  proverEndpoint: "localhost:10000",
-});
-
-// Generate base proof for a transaction
-const baseProof = await adapter.generateBaseProof(
-  tx,
-  preStateRoot,
-  postStateRoot,
-);
-
-// Aggregate 128 base proofs into Tier-1
-const tier1Proof = await adapter.aggregateTier1(baseProofs);
-
-// Aggregate 64 Tier-1 proofs into block proof
-const blockProof = await adapter.aggregateTier2(tier1Proofs);
-```
+The recursive circuit integrations require an external prover. The repository verifies an independently reproducible CairoZero debit proof through its production settlement gate. [Stone fixture](../examples/stone-verification/README.md).
 
 ## References
 

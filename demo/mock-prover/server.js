@@ -18,7 +18,7 @@ const MAX_LATENCY_MS = parseInt(process.env.MAX_LATENCY_MS || "2000", 10);
 
 // Metrics
 let totalProofs = 0;
-let validVerifications = 0;
+let simulatedVerifications = 0;
 let totalLatencyMs = 0;
 
 // Generate realistic-looking STARK proof
@@ -95,14 +95,16 @@ app.post("/verify", async (req, res) => {
     return res.status(400).json({ error: "Missing proof" });
   }
 
-  // Simulate verification (always valid for mock)
+  // Record a simulation receipt
   await simulateLatency();
-  validVerifications++;
+  simulatedVerifications++;
 
-  console.log(`[VERIFY] Proof verified: VALID`);
+  console.log(`[VERIFY] Proof verification simulated`);
 
   res.json({
-    valid: true,
+    valid: false,
+    verification_result: "SIMULATED",
+    prover_type: "mock",
     verification_time_ms: Date.now(),
   });
 });
@@ -120,7 +122,7 @@ stone_prover_proofs_total ${totalProofs}
 
 # HELP stone_prover_verifications_total Total verifications performed
 # TYPE stone_prover_verifications_total counter
-stone_prover_verifications_total ${validVerifications}
+stone_prover_verifications_total ${simulatedVerifications}
 
 # HELP stone_prover_avg_latency_ms Average proof generation latency
 # TYPE stone_prover_avg_latency_ms gauge
