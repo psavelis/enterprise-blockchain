@@ -21,7 +21,7 @@ if (args.includes("--staging")) {
     args.slice(2).some((arg) => arg.startsWith("--"))
   )
     throw new Error("Pass --profile=cnsa-2.0 --staging ROLE CONFIG [INPUT]");
-  const { runStagingPayment } = await import("./staging");
+  const { runStagingPayment } = await import("./staging.js");
   await runStagingPayment(args.slice(2));
 } else {
   // Keep the operator staging route isolated from the ephemeral demo ceremony.
