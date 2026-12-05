@@ -46,6 +46,8 @@ NIST FIPS 203/204 compliant implementations demonstrating quantum-resistant patt
 | `quantum-safe-payment`             | End-to-end quantum-safe payment flow using hybrid KEM and ML-DSA-65 signatures |
 | `quantum-safe-merkle-root-payment` | BIP-360-inspired Pay-to-Merkle-Root with post-quantum commitments              |
 
+See the [packed SDK interoperability example](../examples/kyber-kem-key-exchange/README.md#packed-sdk-interoperability) for both directions of all six parameter sets.
+
 ## STARK Settlement
 
 | Example                         | Technique                                                                                       |
@@ -94,6 +96,7 @@ npm run example:hsm-envelope-encryption
 
 # Post-quantum cryptography
 npm run example:kyber-kem
+npm run example:pq-sdk-interop
 npm run example:hybrid-kem
 npm run example:quantum-safe-payment
 npm run example:quantum-safe-merkle-root-payment
