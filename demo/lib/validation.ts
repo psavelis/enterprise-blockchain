@@ -8,7 +8,7 @@ export const settlementRequestSchema = z.object({
     "mpc-auction",
   ]),
   rail: z.enum(["solana", "bitcoin", "fiat"]),
-  useRealProver: z.boolean().default(false),
+  useRealProver: z.boolean(),
 });
 
 export type SettlementRequest = z.infer<typeof settlementRequestSchema>;

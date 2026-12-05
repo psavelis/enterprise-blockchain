@@ -173,13 +173,13 @@ console.log("Total market exposure:", result.aggregate); // 150,000,000
 
 ### 6. HSM Envelope Encryption
 
-**Use case:** Encrypt sensitive data at rest with keys that never leave the HSM.
+**Use case:** Exercise envelope encryption with the in-process HSM simulator.
 
 ```typescript
 import { HsmClient } from "@psavelis/enterprise-blockchain/hsm";
 
 const hsm = new HsmClient();
-hsm.initialize({ slotId: "slot-1", label: "production-hsm" });
+hsm.initialize({ slotId: "slot-1", label: "software-demo" });
 
 // Generate a Key Encryption Key (KEK) inside the HSM
 hsm.generateSymmetricKey("master-kek");
@@ -209,7 +209,7 @@ console.log("Operations logged:", auditLog.length);
 
 ### 7. HSM Transaction Signing
 
-**Use case:** Sign blockchain transactions with audited, hardware-protected keys.
+**Use case:** Sign synthetic transactions with software-held keys and an audit log.
 
 ```typescript
 import { HsmClient } from "@psavelis/enterprise-blockchain/hsm";
@@ -250,51 +250,42 @@ console.log("Transaction signature valid:", isValid); // true
 import {
   createDefaultContext,
   LedgerService,
-  AggregatorService,
-  SettlementService,
-  MockSolanaAdapter,
-  MockBitcoinAdapter,
-  MockFiatAdapter,
+  type TransactionPayload,
 } from "@psavelis/enterprise-blockchain/stark-settlement";
 
-// Initialize services
-const ctx = createDefaultContext({ tier1BatchSize: 4, tier2BatchSize: 2 });
-const ledger = new LedgerService(ctx);
-const aggregator = new AggregatorService(ctx);
-const settler = new SettlementService(ctx, {
-  solana: new MockSolanaAdapter(),
-  bitcoin: new MockBitcoinAdapter(),
-  fiat: new MockFiatAdapter(),
-});
-
-// Create mirror accounts
+const ctx = createDefaultContext();
+const ledger = new LedgerService(ctx, "synthetic-clearing");
+const owner = ctx.dilithium.generateKeyPair();
+const receiver = ctx.dilithium.generateKeyPair();
 const alice = await ledger.createAccount({
-  accountId: "alice",
-  initialBalance: 10_000_000_000n,
+  externalAddress: "alice",
+  assetType: "SOL",
+  spendingPublicKey: owner.publicKey,
+  initialBalance: 10000000000n,
 });
 const bob = await ledger.createAccount({
-  accountId: "bob",
-  initialBalance: 0n,
-});
-
-// Submit cross-border payment
-const tx = await ledger.submitTransaction({
-  type: "transfer",
-  fromAccountId: "alice",
-  toAccountId: "bob",
+  externalAddress: "bob",
   assetType: "SOL",
-  amount: 1_000_000_000n, // 1 SOL
+  spendingPublicKey: receiver.publicKey,
 });
-
-// Generate proofs (Base → Tier-1 → Tier-2 block proof)
-const blockProof = await aggregator.processToBlockProof();
-console.log("Block proof generated:", blockProof.blockNumber);
-
-// Settle to multiple rails
-const result = await settler.settleAllRails(blockProof);
-console.log("Solana:", result.solana?.status); // "confirmed"
-console.log("Bitcoin:", result.bitcoin?.status); // "confirmed"
-console.log("Fiat:", result.fiat?.status); // "confirmed"
+const createdAt = Date.now();
+const payload: TransactionPayload = {
+  ledgerId: ledger.ledgerId,
+  txId: ctx.clock.uuid(),
+  idempotencyKey: ctx.clock.uuid(),
+  createdAt,
+  expiresAt: createdAt + 60000,
+  type: "transfer",
+  fromAccountId: alice.id,
+  toAccountId: bob.id,
+  assetType: "SOL",
+  amount: "1000000000",
+  metadata: {},
+};
+// The owner performs this operation outside the ledger.
+const signature = ctx.transactionSigning.signPayload(payload, owner.secretKey);
+const tx = await ledger.submitTransaction({ payload, signature });
+console.log(tx.transaction.txId);
 ```
 
 ---
@@ -447,3 +438,13 @@ npm install @opentelemetry/api @opentelemetry/sdk-node
 ## License
 
 Apache 2.0
+
+## Bank keys
+
+The `/mpc` export includes `BankKeyDirectory` and `SoftwareBankKeyProvider` for signed bank key records and process-local signing and decapsulation handles. Device custody requires verification on the target hardware.
+
+The published `/hsm` entry point exports the in-memory HSM simulator. The optional native PKCS#11 adapter lives in the repository HSM module and supports classical operations. The PQ bank-key API is a software provider under `/mpc`.
+
+## Ledger authorization
+
+Enroll `spendingPublicKey` when creating a mirror account and sign the final `TransactionPayload` on the owner side. Pass `{payload,signature}` to `ledger.submitTransaction`. Custom persistence adapters must atomically commit authorization, both balances and the proof. See the [account-authorization example](https://github.com/psavelis/enterprise-blockchain/tree/main/examples/stark-cross-border-settlement).

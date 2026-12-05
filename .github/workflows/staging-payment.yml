@@ -1,0 +1,58 @@
+name: Staging payment acceptance
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  payment:
+    runs-on: ubuntu-24.04
+    container: node:24.18.0-trixie@sha256:eb2c73a27cf714b4b6b030f88ab72e62192c38b7d313ea3456695b8ae03c5f3c
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    env:
+      NODE_ENV: test
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: npm ci --include=dev
+      - name: Record the verification environment
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          mkdir -p "$RUNNER_TEMP/payment-evidence"
+          {
+            git rev-parse HEAD
+            node -p 'JSON.stringify(process.versions)'
+            openssl version -a
+            npm --version
+            uname -a
+          } > "$RUNNER_TEMP/payment-evidence/runtime.txt"
+      - name: Check two protected connections and ledger refusals
+        run: |
+          set -o pipefail
+          node --import tsx examples/quantum-safe-payment/staging-transport-check.mjs | tee "$RUNNER_TEMP/payment-evidence/transport.log"
+          node --import tsx --test tests/integrations/strict-ledger-transport.test.ts | tee "$RUNNER_TEMP/payment-evidence/ledger.log"
+      - name: Check release trust and exercise pack through promotion
+        env:
+          SDK_TEST_OFFLINE_PROMOTION: "1"
+        run: |
+          set -o pipefail
+          node --test tests/release/sdk-release.test.mjs | tee "$RUNNER_TEMP/payment-evidence/trust.log"
+          npm run example:cnsa-payment-release -- "$RUNNER_TEMP/test-release" | tee "$RUNNER_TEMP/payment-evidence/release.log"
+      - name: Check custody, receiver restart and posting
+        run: |
+          set -o pipefail
+          npm run test:e2e:staging | tee "$RUNNER_TEMP/payment-evidence/settlement.log"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: staging-payment-evidence
+          path: ${{ runner.temp }}/payment-evidence/
+          if-no-files-found: error

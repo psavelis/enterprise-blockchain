@@ -6,7 +6,7 @@
  * in an output store for spending.
  */
 
-import { randomUUID } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import type { Store } from "../shared/store.js";
 import { InMemoryStore } from "../shared/store.js";
 import type { P2MROutput, ScriptLeaf } from "./types.js";
@@ -115,7 +115,7 @@ export function createP2MROutput(
   const tree = new MerkleTree(leaves);
 
   const output: P2MROutput = {
-    outputId: outputId ?? randomUUID(),
+    outputId: outputId ?? randomBytes(32).toString("hex"),
     merkleRoot: tree.root,
     value,
     createdAt: createdAt ?? Date.now(),

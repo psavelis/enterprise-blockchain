@@ -30,14 +30,8 @@
  * const aggregator = new AggregatorService(ctx);
  * const settler = new SettlementService(ctx);
  *
- * // Submit a transaction
- * const tx = await ledger.submitTransaction({
- *   type: "transfer",
- *   fromAccountId: "alice",
- *   toAccountId: "bob",
- *   assetType: "SOL",
- *   amount: 1000000000n, // 1 SOL in lamports
- * });
+ * // Have the enrolled account owner sign ctx.transactionSigning.serializePayload(payload).
+ * const tx = await ledger.submitTransaction({payload, signature});
  *
  * // Generate proofs and settle
  * const blockProof = await aggregator.processToBlockProof();
@@ -172,7 +166,10 @@ export {
   StoneProofAdapter,
   createStoneProofAdapter,
 } from "./infrastructure/adapters/stone-proof-adapter";
-export type { StoneProofAdapterConfig } from "./infrastructure/adapters/stone-proof-adapter";
+export type {
+  StoneProofAdapterConfig,
+  StoneVerificationProfile,
+} from "./infrastructure/adapters/stone-proof-adapter";
 
 // External Chains
 export {
@@ -246,22 +243,8 @@ import {
 } from "./infrastructure/adapters/dilithium-adapter";
 import { InMemoryAuditLog } from "./infrastructure/adapters/audit-adapter";
 
-/**
- * Context containing all dependencies for the settlement layer.
- *
- * Follows dependency injection pattern for testability.
- */
-export interface SettlementContext {
-  readonly clock: ClockPort;
-  readonly ledgerStore: LedgerPersistencePort;
-  readonly outboxStore: OutboxPort;
-  readonly offsetStore: OffsetTrackingPort;
-  readonly starkProver: StarkProofGeneratorPort;
-  readonly dilithium: DilithiumSigningPort;
-  readonly transactionSigning: TransactionSigningPort;
-  readonly auditLog: AuditPort;
-  readonly events: EventEmitterPort;
-}
+export type { SettlementContext } from "./domain/ports";
+import type { SettlementContext } from "./domain/ports";
 
 /**
  * Options for creating a settlement context.
@@ -358,6 +341,7 @@ export interface ProductionContextOptions extends Omit<
   CreateContextOptions,
   "tier1BatchSize" | "tier2BatchSize"
 > {
+  stoneProfile?: import("./infrastructure/adapters/stone-proof-adapter").StoneVerificationProfile;
   /** Stone prover gRPC endpoint (default: localhost:10000) */
   proverEndpoint?: string;
   /** Path to compiled Cairo artifacts (default: ./cairo/artifacts) */
@@ -389,6 +373,7 @@ export function createProductionContext(
       });
     } else {
       starkProver = new StoneProofAdapter(clock, {
+        ...(options.stoneProfile ? { profile: options.stoneProfile } : {}),
         proverEndpoint: options.proverEndpoint ?? "localhost:10000",
         cairoArtifactsPath: options.cairoArtifactsPath ?? "./cairo/artifacts",
         tier1BatchSize: 128,

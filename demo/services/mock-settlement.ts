@@ -65,7 +65,10 @@ export async function* runSettlementGenerator(
       yield {
         type: "log",
         step,
-        entry: createLogEntry(level, message ?? "Processing..."),
+        entry: createLogEntry(
+          level,
+          "Simulation: " + (message ?? "Processing..."),
+        ),
       };
 
       const progress = Math.min(Math.round((i + 1) * progressPerMessage), 100);
@@ -88,8 +91,8 @@ export async function* runSettlementGenerator(
     },
     rails: {},
     security: {
-      pqVerified: true,
-      mpcActive: true,
+      pqVerified: false,
+      mpcActive: false,
     },
   };
 
@@ -115,8 +118,6 @@ export async function* runSettlementGenerator(
       break;
   }
 
-  yield { type: "complete", result };
-
   // Emit proof report as final event (mock prover always succeeds)
   const proofReport: ProofReport = {
     timestamp: new Date().toISOString(),
@@ -130,7 +131,8 @@ export async function* runSettlementGenerator(
     proverLatencyMs: Math.round(
       STEP_DURATIONS.reduce((a, b) => a + b, 0) * (useRealProver ? 2 : 1),
     ),
-    verificationResult: "VALID",
+    verificationResult: "SIMULATED",
   };
   yield { type: "proof:report", report: proofReport };
+  yield { type: "complete", result };
 }

@@ -1,3 +1,9 @@
+import { randomBytes } from "node:crypto";
+import type { AttestationVerifier } from "../../../p2mr/src/index";
+import {
+  requireMockAuthorization,
+  mockSpendDomain,
+} from "../../src/p2mr-mock-policy";
 /**
  * Corda P2MR Protocol Adapter (Mock)
  *
@@ -46,8 +52,14 @@ export class CordaP2MRAdapter implements IP2MRProtocolAdapter {
 
   #txCounter = 0;
 
-  constructor(config: P2MRProtocolConfig) {
-    this.config = config;
+  constructor(
+    config: P2MRProtocolConfig,
+    private readonly attestationVerifier?: AttestationVerifier,
+  ) {
+    this.config = Object.freeze({
+      ...config,
+      spendDomain: mockSpendDomain(this.protocol, config),
+    });
   }
 
   // ---------------------------------------------------------------------------
@@ -60,7 +72,8 @@ export class CordaP2MRAdapter implements IP2MRProtocolAdapter {
     metadataHash?: string,
   ): Promise<P2MRCreateResult> {
     // Corda uses linear IDs for state tracking
-    const outputId = `corda-linear-${Date.now()}-${++this.#txCounter}`;
+    const outputId = randomBytes(32).toString("hex");
+    ++this.#txCounter;
     const txRef = `corda-tx-${this.#txCounter}`;
 
     const outputData: {
@@ -98,6 +111,8 @@ export class CordaP2MRAdapter implements IP2MRProtocolAdapter {
     value: bigint,
     metadataHash?: string,
   ): Promise<P2MRCreateResult> {
+    if (!/^[a-f0-9]{64}$/.test(outputId))
+      throw new Error("Expected canonical lowercase 32-byte output ID");
     if (this.#outputs.has(outputId)) {
       return Promise.reject(new Error(`Output ${outputId} already exists`));
     }
@@ -137,7 +152,7 @@ export class CordaP2MRAdapter implements IP2MRProtocolAdapter {
   // IP2MRSpendPort
   // ---------------------------------------------------------------------------
 
-  spend(proof: SpendProof, recipient: string): Promise<P2MRSpendResult> {
+  async spend(proof: SpendProof, recipient: string): Promise<P2MRSpendResult> {
     const output = this.#outputs.get(proof.outputId);
 
     if (!output) {
@@ -152,16 +167,13 @@ export class CordaP2MRAdapter implements IP2MRProtocolAdapter {
       );
     }
 
-    // Verify Merkle proof
-    const proofValid = MerkleTree.verify(
-      proof.revealedLeaf,
-      proof.merkleProof,
-      output.merkleRoot,
+    requireMockAuthorization(
+      this.config.spendDomain!,
+      proof,
+      recipient,
+      output,
+      this.attestationVerifier,
     );
-
-    if (!proofValid) {
-      return Promise.reject(new Error("Invalid Merkle proof"));
-    }
 
     // Mark as spent (notarized)
     output.spent = true;

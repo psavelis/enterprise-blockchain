@@ -1,0 +1,130 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { createHash, generateKeyPairSync } from "node:crypto";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+import {
+  anchor,
+  packageName,
+  packageVersion,
+  revision,
+  signArtifact,
+  stageOrPromote,
+  verifyArtifact,
+} from "../../scripts/sdk-release.mjs";
+
+test("staging and promotion enforce independently provisioned release policy", (t) => {
+  const scratch = mkdtempSync(join(tmpdir(), "sdk-trust-test-"));
+  t.after(() => rmSync(scratch, { force: true, recursive: true }));
+  const original = generateKeyPairSync("ml-dsa-87"),
+    replacement = generateKeyPairSync("ml-dsa-87");
+  const version = packageVersion(),
+    filename = "psavelis-enterprise-blockchain-" + version + ".tgz";
+  mkdirSync(join(scratch, "package"));
+  writeFileSync(
+    join(scratch, "package/package.json"),
+    JSON.stringify({ name: packageName, version }),
+  );
+  const make = (dir, key) => {
+    mkdirSync(dir);
+    execFileSync("tar", ["-czf", join(dir, filename), "package/package.json"], {
+      cwd: scratch,
+    });
+    const receipt = {
+      revision: revision(),
+      sha384: createHash("sha384")
+        .update(readFileSync(join(dir, filename)))
+        .digest("hex"),
+    };
+    assert.throws(
+      () => signArtifact(dir, key, { ...receipt, revision: "0".repeat(40) }),
+      /build revision mismatch/,
+    );
+    assert.throws(
+      () => signArtifact(dir, key, { ...receipt, sha384: "0".repeat(96) }),
+      /differs from the build receipt/,
+    );
+    signArtifact(dir, key, receipt);
+  };
+  const first = join(scratch, "first"),
+    rotated = join(scratch, "rotation");
+  make(first, original.privateKey);
+  make(rotated, replacement.privateKey);
+  const signer = anchor(original.publicKey),
+    policy = { revision: revision(), version, signers: [signer] };
+  const active = verifyArtifact(first, policy);
+  assert.throws(
+    () => verifyArtifact(first, { ...policy, signers: [] }),
+    /unknown, revoked or ambiguous/,
+  );
+  assert.throws(
+    () => verifyArtifact(first, { ...policy, signers: undefined }),
+    /trust is missing/,
+  );
+  assert.throws(
+    () =>
+      execFileSync(
+        process.execPath,
+        ["scripts/sdk-release.mjs", "stage", first],
+        { env: { ...process.env, SDK_RELEASE_POLICY: "" }, stdio: "pipe" },
+      ),
+    /Provision the release trust policy/,
+  );
+  assert.throws(
+    () => verifyArtifact(first, { ...policy, revision: "0".repeat(40) }),
+    /Unapproved release revision/,
+  );
+  assert.throws(
+    () => verifyArtifact(first, { ...policy, version: "999.0.0" }),
+    /Unapproved release version/,
+  );
+  assert.throws(
+    () => verifyArtifact(rotated, policy),
+    /unknown, revoked or ambiguous/,
+  );
+  const afterRotation = {
+    ...policy,
+    signers: [{ ...signer, status: "revoked" }, anchor(replacement.publicKey)],
+  };
+  assert.throws(
+    () => verifyArtifact(first, afterRotation),
+    /unknown, revoked or ambiguous/,
+  );
+  assert.deepEqual(
+    verifyArtifact(rotated, afterRotation).manifest.signer,
+    afterRotation.signers[1].id,
+  );
+  assert.throws(
+    () => stageOrPromote("dry-run", first, policy, "0".repeat(96)),
+    /exact digest/,
+  );
+  assert.throws(() => stageOrPromote("dry-run", first, policy), /exact digest/);
+  const destination = join(scratch, "deployment");
+  assert.throws(
+    () => stageOrPromote("install", first, policy, undefined, destination),
+    /exact digest/,
+  );
+  assert.throws(() => readFileSync(join(destination, "payment.js")), /ENOENT/);
+  const archive = join(first, filename),
+    tampered = Buffer.from(active.bytes);
+  tampered[0] ^= 1;
+  writeFileSync(archive, tampered);
+  assert.throws(() => verifyArtifact(first, policy), /Tarball digest mismatch/);
+  writeFileSync(archive, active.bytes);
+  const path = join(first, "manifest.json");
+  const raw = readFileSync(path);
+  rmSync(path);
+  writeFileSync(path, Buffer.concat([raw, Buffer.from(" ")]));
+  assert.throws(
+    () => verifyArtifact(first, policy),
+    /Release signature refused/,
+  );
+});

@@ -95,5 +95,9 @@ class SessionStore {
   }
 }
 
-// Singleton instance
-export const sessionStore = new SessionStore();
+// Share the bounded in-memory store between the POST and event-stream route bundles.
+const localProcess = globalThis as typeof globalThis & {
+  settlementSessions?: SessionStore;
+};
+export const sessionStore = (localProcess.settlementSessions ??=
+  new SessionStore());

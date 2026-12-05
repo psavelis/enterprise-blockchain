@@ -3,6 +3,7 @@ node_modules/
 
 # Build output
 dist/
+*.tsbuildinfo
 
 # Foundry build artifacts
 contracts/solidity/out/
@@ -27,6 +28,7 @@ Thumbs.db
 
 # CI artifacts
 ci-results/
+.graph-saber/
 
 # demo artifacts
 demo/e2e-results/proofs/

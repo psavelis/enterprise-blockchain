@@ -141,3 +141,11 @@ export {
   defaultSignatureVerifier,
   defaultHasher,
 } from "./adapters.js";
+
+export { encodeSpendMessage, type SpendTerms } from "./spend-message.js";
+
+export {
+  AttestationVerifier,
+  attestationBytes,
+  type AttestationChallenge,
+} from "./attestation.js";

@@ -140,15 +140,15 @@ test.describe("Dashboard Page", () => {
     await expect(page.getByText("Mock Prover")).toBeVisible();
 
     // Toggle to real prover (force click since input is sr-only)
-    await proverToggle.click({ force: true });
+    await proverToggle.press("Space");
     // Wait for state to settle before checking
     await page.waitForTimeout(100);
     await expect(
-      page.getByText(/Real Stone Prover|Stone Prover|Real/i).first(),
+      page.getByText("Local Stone verifier", { exact: true }),
     ).toBeVisible({ timeout: 5000 });
 
     // Toggle back to mock
-    await proverToggle.click({ force: true });
+    await proverToggle.press("Space");
     await page.waitForTimeout(100);
     await expect(page.getByText("Mock Prover")).toBeVisible({ timeout: 5000 });
   });
@@ -170,10 +170,10 @@ test.describe("Dashboard Page", () => {
     const proverToggle = page.locator(
       '[data-testid="dashboard-prover-toggle"]',
     );
-    await proverToggle.click({ force: true });
+    await proverToggle.press("Space");
     await page.waitForTimeout(100);
     await expect(
-      page.getByText(/Real Stone Prover|Stone Prover|Real/i).first(),
+      page.getByText("Local Stone verifier", { exact: true }),
     ).toBeVisible({ timeout: 5000 });
 
     // Start settlement
@@ -183,12 +183,12 @@ test.describe("Dashboard Page", () => {
     // Should navigate to progress page
     await expect(page).toHaveURL(/\/progress/);
 
-    // Prover toggle card on progress page should be visible with "Real" badge
-    const progressProverCard = page.locator(
-      '[data-testid="prover-toggle-card"]',
-    );
-    await expect(progressProverCard).toBeVisible();
-    // Badge should show "Real" when real prover is enabled
-    await expect(progressProverCard.getByText("Real")).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: "Error", exact: true }),
+    ).toBeVisible();
+    await expect(
+      page.getByText(/enrolled Stone fixture covers cross-border FX/),
+    ).toBeVisible();
+    await expect(page.getByTestId("receipt-status")).toHaveCount(0);
   });
 });

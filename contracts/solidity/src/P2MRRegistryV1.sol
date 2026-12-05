@@ -16,6 +16,9 @@ import {
     ReentrancyGuardUpgradeable
 } from "@openzeppelin/contracts-upgradeable/utils/ReentrancyGuardUpgradeable.sol";
 
+import {ECDSA} from "@openzeppelin/contracts/utils/cryptography/ECDSA.sol";
+import {MessageHashUtils} from "@openzeppelin/contracts/utils/cryptography/MessageHashUtils.sol";
+
 /**
  * @title P2MRRegistryV1
  * @notice BIP-360-inspired Pay-to-Merkle-Root registry for quantum-safe outputs.
@@ -52,6 +55,7 @@ contract P2MRRegistryV1 is
     AccessControlUpgradeable,
     ReentrancyGuardUpgradeable
 {
+    bytes32 public constant VERIFIER_ROLE = keccak256("VERIFIER_ROLE");
     bytes32 public constant PAUSER_ROLE = keccak256("PAUSER_ROLE");
     bytes32 public constant RELAYER_ROLE = keccak256("RELAYER_ROLE");
 
@@ -86,6 +90,7 @@ contract P2MRRegistryV1 is
         uint256 totalOutputsCreated;
         uint256 totalOutputsSpent;
         string version;
+        mapping(bytes32 => uint8) rootFormats;
     }
 
     // keccak256(abi.encode(uint256(keccak256("enterprise-blockchain.storage.P2MRRegistry")) - 1)) & ~bytes32(uint256(0xff))
@@ -197,7 +202,7 @@ contract P2MRRegistryV1 is
      * @param metadataHash Optional hash of off-chain metadata.
      * @return outputId Unique identifier for the created output.
      */
-    function createOutput(
+    function createOutputV2(
         bytes32 merkleRoot,
         bytes32 metadataHash
     ) external payable whenNotPaused returns (bytes32 outputId) {
@@ -221,6 +226,7 @@ contract P2MRRegistryV1 is
             spent: false
         });
 
+        $.rootFormats[outputId] = 2;
         $.totalOutputsCreated++;
 
         emit OutputCreated(outputId, merkleRoot, msg.value, msg.sender, block.timestamp);
@@ -232,7 +238,7 @@ contract P2MRRegistryV1 is
      * @param merkleRoot SHA-256 Merkle root of the script tree.
      * @param metadataHash Optional hash of off-chain metadata.
      */
-    function createOutputWithId(
+    function createOutputWithIdV2(
         bytes32 outputId,
         bytes32 merkleRoot,
         bytes32 metadataHash
@@ -252,6 +258,7 @@ contract P2MRRegistryV1 is
             spent: false
         });
 
+        $.rootFormats[outputId] = 2;
         $.totalOutputsCreated++;
 
         emit OutputCreated(outputId, merkleRoot, msg.value, msg.sender, block.timestamp);
@@ -280,23 +287,31 @@ contract P2MRRegistryV1 is
      * @param proofPositions Bit flags: 0 = sibling on right, 1 = sibling on left.
      * @param recipient Address to receive the output value (if any).
      */
-    function spend(
+    function spendV2(
         bytes32 outputId,
         bytes32 leafHash,
         bytes32[] calldata merkleProof,
         uint256 proofPositions,
-        address payable recipient
+        address payable recipient,
+        uint64 expiresAt,
+        bytes calldata decision
     ) external whenNotPaused nonReentrant onlyRole(RELAYER_ROLE) {
         P2MRRegistryStorage storage $ = _getP2MRRegistryStorage();
         P2MROutput storage output = $.outputs[outputId];
 
         require(output.createdAt > 0, "output does not exist");
         require(!output.spent, "output already spent");
+        require($.rootFormats[outputId] == 2, "legacy root format");
         require(recipient != address(0), "recipient is the zero address");
 
         // Verify Merkle proof
         bytes32 computedRoot = _computeMerkleRoot(leafHash, merkleProof, proofPositions);
         require(computedRoot == output.merkleRoot, "invalid merkle proof");
+
+        require(block.timestamp <= expiresAt && expiresAt <= block.timestamp + 60, "decision expired or too long");
+        bytes32 digest = decisionDigest(outputId, leafHash, recipient, expiresAt);
+        address authority = ECDSA.recover(MessageHashUtils.toEthSignedMessageHash(digest), decision);
+        require(authority != msg.sender && hasRole(VERIFIER_ROLE, authority), "untrusted spend verifier");
 
         // Mark as spent
         output.spent = true;
@@ -396,6 +411,43 @@ contract P2MRRegistryV1 is
     // Internal Functions
     // ---------------------------------------------------------------------------
 
+    function decisionDigest(bytes32 outputId, bytes32 leafHash, address recipient, uint64 expiresAt)
+        public view returns (bytes32)
+    {
+        return sha256(abi.encodePacked("P2MR_DECISION_V1", spendMessageV2(outputId, leafHash, recipient), expiresAt));
+    }
+
+    function rootFormat(bytes32 outputId) external view returns (uint8) {
+        return _getP2MRRegistryStorage().rootFormats[outputId];
+    }
+
+    function spendDomain() public view returns (bytes32) {
+        return sha256(abi.encodePacked(block.chainid, address(this)));
+    }
+
+    function spendMessageV2(bytes32 outputId, bytes32 leafHash, address recipient)
+        public view returns (bytes memory)
+    {
+        P2MROutput storage output = _getP2MRRegistryStorage().outputs[outputId];
+        return abi.encodePacked(
+            "P2MR_SPEND_V2", bytes1(0), spendDomain(), outputId, output.merkleRoot,
+            leafHash, recipient, output.value
+        );
+    }
+
+    // Hash the same 128 lowercase ASCII digits as the TypeScript tree.
+    function _hashPair(bytes32 left, bytes32 right) private pure returns (bytes32) {
+        bytes16 digits = "0123456789abcdef";
+        bytes memory pair = abi.encodePacked(left, right);
+        bytes memory hexPair = new bytes(128);
+        for (uint256 i; i < pair.length; ++i) {
+            uint8 b = uint8(pair[i]);
+            hexPair[2 * i] = digits[b >> 4];
+            hexPair[2 * i + 1] = digits[b & 15];
+        }
+        return sha256(hexPair);
+    }
+
     function _authorizeUpgrade(address newImplementation) internal override onlyOwner {}
 
     /**
@@ -418,10 +470,10 @@ contract P2MRRegistryV1 is
             // Check position bit: 0 = sibling on right, 1 = sibling on left
             if ((positions >> i) & 1 == 0) {
                 // Sibling on right: hash(current || sibling)
-                current = keccak256(abi.encodePacked(current, sibling));
+                current = _hashPair(current, sibling);
             } else {
                 // Sibling on left: hash(sibling || current)
-                current = keccak256(abi.encodePacked(sibling, current));
+                current = _hashPair(sibling, current);
             }
         }
 

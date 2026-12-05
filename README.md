@@ -92,7 +92,7 @@ Three examples cover off-chain cryptographic techniques that complement the ledg
 
 1. `mpc-sealed-bid-auction`: Sealed-bid procurement auction using additive secret sharing across three competing suppliers.
 2. `mpc-joint-risk-analysis`: Cross-institution aggregate credit-risk reporting with secret-shared inputs and threshold checks.
-3. `quantum-resistant-key-sharing`: Threshold key distribution with Shamir secret sharing (3-of-5) and hash-ladder anchoring.
+3. `quantum-resistant-key-sharing`: Recover an ML-DSA-65 key with three authenticated shares and verify document provenance.
 
 ## HSM Key Management Examples
 
@@ -108,38 +108,12 @@ Three examples demonstrate NIST-standardized post-quantum algorithms (FIPS 203/2
 
 1. `kyber-kem-key-exchange`: ML-KEM-768 key encapsulation for quantum-resistant key establishment.
 2. `hybrid-kem-settlement`: X25519 + ML-KEM-768 hybrid KEM for defense-in-depth key exchange.
-3. `quantum-safe-payment`: End-to-end quantum-safe payment flow using hybrid KEM and ML-DSA-65 signatures.
+3. [Quantum-safe payment](examples/quantum-safe-payment/README.md) authenticates bank keys, rotates a software signing handle and settles a hybrid-encrypted payment after three enrolled officers approve.
+4. [Account-authorized STARK settlement](examples/stark-cross-border-settlement/README.md) enrolls a spending key and verifies externally signed transfers.
 
 ## STARK Settlement Layer
 
-The `stark-cross-border-settlement` example demonstrates a complete settlement layer built on recursive STARK proofs using StarkWare's Stone prover.
-
-**Key features:**
-
-- **3-tier proof aggregation**: Base proofs (per-transaction) → Tier-1 proofs (128 batch) → Tier-2 block proofs (8,192 transactions)
-- **Stone prover integration**: Production-grade STARK proof generation via Docker gRPC service
-- **Cairo circuits**: State transition, Tier-1 aggregator, and Tier-2 block circuits in Cairo
-- **ML-DSA-65 signatures**: All transactions signed with NIST FIPS 204 post-quantum signatures
-- **Multi-rail settlement**: Parallel settlement across Solana (VersionedTransaction), Bitcoin (PSBT), and fiat (ISO 20022 pain.001)
-- **Hexagonal architecture**: Clean separation between domain logic, application services, and infrastructure adapters
-
-**Proof adapters:**
-
-| Adapter                  | Use Case                          | Docker Required |
-| ------------------------ | --------------------------------- | --------------- |
-| StoneProofAdapter        | Production STARK proofs           | Yes (8GB+ RAM)  |
-| StarknetProofAdapter     | Pedersen hashing with starknet.js | No              |
-| FlexibleMockStarkAdapter | Fast demos and unit tests         | No              |
-
-**Running with Stone prover:**
-
-```bash
-# Start the Stone prover service
-docker compose up stone-prover -d
-
-# Run example with real STARK proofs
-npm run example:stark-settlement -- --real-prover
-```
+The cross-border example exercises the three-tier pipeline with an explicitly labeled mock prover. With a local Stone v6 verifier, run `npm run example:stark-settlement -- --real-prover` to verify an enrolled debit against its program, public inputs and transfer before simulated fiat settlement. Recursive production proving requires an external integration. [Setup and reproducible proof](examples/stone-verification/README.md).
 
 ## Live Demo
 
@@ -198,7 +172,7 @@ npm run dev
 
 Open [http://localhost:3000](http://localhost:3000) to explore the interactive settlement flow.
 
-For production-grade STARK proofs with the Stone prover, see [demo/README.md](demo/README.md) for Docker setup and full infrastructure mode.
+For local proof verification in the web demo, use the [enrolled Stone fixture](examples/stone-verification/README.md).
 
 ## Quick Start
 

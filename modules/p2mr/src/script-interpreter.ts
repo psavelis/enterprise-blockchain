@@ -1,3 +1,5 @@
+import type { AttestationVerifier } from "./attestation";
+import { validateScriptLeaf } from "./script-leaf";
 /**
  * P2MR Script Interpreter
  *
@@ -76,9 +78,12 @@ export interface InterpretScriptOptions {
 
   /**
    * Optional current block time for timelock verification.
-   * If not provided, uses the timestamp from the witness.
+   * Timelock and attestation policies require an authoritative time.
    */
   currentTime?: number;
+  attestationVerifier?: AttestationVerifier;
+  /** Settlement always uses the built-in production signature and hashing adapters. */
+  settlement?: boolean;
 }
 
 /**
@@ -120,18 +125,65 @@ export function interpretScript(
   const { leaf, witness, message, currentTime } = options;
   const auditTrail: VerificationStep[] = [];
 
+  const policy = validateScriptLeaf(leaf);
+  if (!policy.valid)
+    return {
+      valid: false,
+      reason: policy.error ?? "Invalid spending policy",
+      auditTrail,
+    };
+
+  const crypto = options.settlement
+    ? { verifier: defaultSignatureVerifier, hasher: defaultHasher }
+    : { verifier: signatureVerifier, hasher };
   switch (leaf.type) {
     case "ml-dsa-65-sig":
-      return interpretSingleSig(leaf, witness, message, auditTrail);
+      return interpretSingleSig(leaf, witness, message, auditTrail, crypto);
 
     case "timelock":
-      return interpretTimelock(leaf, witness, message, currentTime, auditTrail);
+      return interpretTimelock(
+        leaf,
+        witness,
+        message,
+        currentTime,
+        auditTrail,
+        crypto,
+      );
 
     case "multisig-ml-dsa":
-      return interpretMultisig(leaf, witness, message, auditTrail);
+      return interpretMultisig(leaf, witness, message, auditTrail, crypto);
 
-    case "hsm-attested-sig":
-      return interpretHsmAttested(leaf, witness, message, auditTrail);
+    case "hsm-attested-sig": {
+      const signature = interpretSingleSig(
+        leaf,
+        witness,
+        message,
+        auditTrail,
+        crypto,
+      );
+      if (!signature.valid) return signature;
+      const valid =
+        currentTime !== undefined &&
+        !!witness.hsmAttestation &&
+        !!options.attestationVerifier?.consume(
+          witness.hsmAttestation,
+          leaf.hsmSlotId!,
+          leaf.publicKeyHashes[0]!,
+          message,
+          currentTime,
+        );
+      const reason = valid
+        ? "Authenticated device challenge"
+        : "No verified device attestation for this spend";
+      return {
+        valid,
+        reason,
+        auditTrail: [
+          ...auditTrail,
+          { step: "Attestation", passed: valid, detail: reason },
+        ],
+      };
+    }
 
     default: {
       // Exhaustive check - all known types handled above
@@ -160,6 +212,7 @@ function interpretSingleSig(
   witness: SpendWitness,
   message: Uint8Array,
   auditTrail: VerificationStep[],
+  crypto: { verifier: SignatureVerificationPort; hasher: HashingPort },
 ): InterpretScriptResult {
   auditTrail.push({
     step: "Script type",
@@ -204,7 +257,9 @@ function interpretSingleSig(
   const signature = witness.signatures[0]!;
 
   // Verify public key hash matches leaf
-  const publicKeyHash = hashPublicKey(publicKey);
+  const publicKeyHash = crypto.hasher.sha256hex(
+    Buffer.from(publicKey).toString("hex"),
+  );
   if (publicKeyHash !== leaf.publicKeyHashes[0]) {
     auditTrail.push({
       step: "Public key hash verification",
@@ -225,7 +280,7 @@ function interpretSingleSig(
   });
 
   // Verify ML-DSA-65 signature
-  const signatureValid = signatureVerifier.verify(
+  const signatureValid = crypto.verifier.verify(
     message,
     signature,
     publicKey,
@@ -268,6 +323,7 @@ function interpretTimelock(
   message: Uint8Array,
   currentTime: number | undefined,
   auditTrail: VerificationStep[],
+  crypto: { verifier: SignatureVerificationPort; hasher: HashingPort },
 ): InterpretScriptResult {
   auditTrail.push({
     step: "Script type",
@@ -290,16 +346,16 @@ function interpretTimelock(
     };
   }
 
-  const effectiveTime = currentTime ?? witness.timestamp;
-  if (effectiveTime === undefined) {
+  const effectiveTime = currentTime;
+  if (effectiveTime === undefined || !Number.isSafeInteger(effectiveTime)) {
     auditTrail.push({
       step: "Timestamp check",
       passed: false,
-      detail: "No timestamp provided in witness or options",
+      detail: "Verifier time unavailable",
     });
     return {
       valid: false,
-      reason: "Timelock requires a timestamp",
+      reason: "Timelock requires authoritative time",
       auditTrail,
     };
   }
@@ -347,7 +403,9 @@ function interpretTimelock(
   const signature = witness.signatures[0]!;
 
   // Verify public key hash
-  const publicKeyHash = hashPublicKey(publicKey);
+  const publicKeyHash = crypto.hasher.sha256hex(
+    Buffer.from(publicKey).toString("hex"),
+  );
   if (publicKeyHash !== leaf.publicKeyHashes[0]) {
     auditTrail.push({
       step: "Public key hash verification",
@@ -368,7 +426,7 @@ function interpretTimelock(
   });
 
   // Verify signature
-  const signatureValid = signatureVerifier.verify(
+  const signatureValid = crypto.verifier.verify(
     message,
     signature,
     publicKey,
@@ -410,6 +468,7 @@ function interpretMultisig(
   witness: SpendWitness,
   message: Uint8Array,
   auditTrail: VerificationStep[],
+  crypto: { verifier: SignatureVerificationPort; hasher: HashingPort },
 ): InterpretScriptResult {
   const threshold = leaf.threshold ?? leaf.publicKeyHashes.length;
   const n = leaf.publicKeyHashes.length;
@@ -463,7 +522,9 @@ function interpretMultisig(
   for (let i = 0; i < witness.publicKeys.length; i++) {
     const publicKey = witness.publicKeys[i]!;
     const signature = witness.signatures[i]!;
-    const keyHash = hashPublicKey(publicKey);
+    const keyHash = crypto.hasher.sha256hex(
+      Buffer.from(publicKey).toString("hex"),
+    );
 
     // Check if this key is authorized
     if (!authorizedHashes.has(keyHash)) {
@@ -486,7 +547,7 @@ function interpretMultisig(
     }
 
     // Verify signature
-    const signatureValid = signatureVerifier.verify(
+    const signatureValid = crypto.verifier.verify(
       message,
       signature,
       publicKey,
@@ -533,151 +594,6 @@ function interpretMultisig(
   return {
     valid: true,
     reason: `Multisig ${threshold}-of-${n} verified: ${validCount} valid signatures`,
-    auditTrail,
-  };
-}
-
-// ---------------------------------------------------------------------------
-// HSM-Attested Signature
-// ---------------------------------------------------------------------------
-
-function interpretHsmAttested(
-  leaf: ScriptLeaf,
-  witness: SpendWitness,
-  message: Uint8Array,
-  auditTrail: VerificationStep[],
-): InterpretScriptResult {
-  auditTrail.push({
-    step: "Script type",
-    passed: true,
-    detail: "hsm-attested-sig (HSM-backed signature)",
-  });
-
-  // Verify HSM slot ID
-  const hsmSlotId = leaf.hsmSlotId;
-  if (!hsmSlotId) {
-    auditTrail.push({
-      step: "HSM slot check",
-      passed: false,
-      detail: "Leaf missing hsmSlotId parameter",
-    });
-    return {
-      valid: false,
-      reason: "HSM-attested leaf missing hsmSlotId",
-      auditTrail,
-    };
-  }
-
-  // Verify attestation is provided
-  if (!witness.hsmAttestation) {
-    auditTrail.push({
-      step: "HSM attestation check",
-      passed: false,
-      detail: "Witness missing hsmAttestation",
-    });
-    return {
-      valid: false,
-      reason: "HSM-attested spending requires hsmAttestation in witness",
-      auditTrail,
-    };
-  }
-
-  // NOTE: Full HSM attestation verification would require:
-  // 1. Parsing the attestation blob (format depends on HSM vendor)
-  // 2. Verifying the attestation signature chain to a trusted HSM root
-  // 3. Checking the attested key matches the signing key
-  // 4. Verifying the attestation timestamp and freshness
-  //
-  // For now, we verify the signature and note that HSM attestation
-  // verification is a protocol-level concern (requires HSM integration).
-  auditTrail.push({
-    step: "HSM attestation format",
-    passed: true,
-    detail: `Slot: ${hsmSlotId}, Attestation: ${witness.hsmAttestation.length} chars`,
-  });
-
-  // Standard signature verification
-  if (witness.publicKeys.length !== 1 || witness.signatures.length !== 1) {
-    auditTrail.push({
-      step: "Witness count check",
-      passed: false,
-      detail: "HSM-attested requires exactly 1 public key and 1 signature",
-    });
-    return {
-      valid: false,
-      reason: "HSM-attested requires exactly 1 public key and 1 signature",
-      auditTrail,
-    };
-  }
-
-  auditTrail.push({
-    step: "Witness count check",
-    passed: true,
-    detail: "1 public key, 1 signature",
-  });
-
-  const publicKey = witness.publicKeys[0]!;
-  const signature = witness.signatures[0]!;
-
-  // Verify public key hash
-  const publicKeyHash = hashPublicKey(publicKey);
-  if (publicKeyHash !== leaf.publicKeyHashes[0]) {
-    auditTrail.push({
-      step: "Public key hash verification",
-      passed: false,
-      detail: "Hash mismatch",
-    });
-    return {
-      valid: false,
-      reason: "Public key hash does not match authorized key",
-      auditTrail,
-    };
-  }
-
-  auditTrail.push({
-    step: "Public key hash verification",
-    passed: true,
-    detail: `Hash: ${publicKeyHash.substring(0, 16)}...`,
-  });
-
-  // Verify signature
-  const signatureValid = signatureVerifier.verify(
-    message,
-    signature,
-    publicKey,
-    "ml-dsa-65",
-  );
-
-  if (!signatureValid) {
-    auditTrail.push({
-      step: "ML-DSA-65 signature verification",
-      passed: false,
-      detail: "Signature verification failed",
-    });
-    return {
-      valid: false,
-      reason: "ML-DSA-65 signature verification failed",
-      auditTrail,
-    };
-  }
-
-  auditTrail.push({
-    step: "ML-DSA-65 signature verification",
-    passed: true,
-    detail: `Signature length: ${signature.length} bytes`,
-  });
-
-  // Note: Full HSM attestation verification deferred to protocol adapter
-  auditTrail.push({
-    step: "HSM attestation verification",
-    passed: true,
-    detail: "Attestation format valid (full verification at protocol level)",
-  });
-
-  return {
-    valid: true,
-    reason:
-      "HSM-attested signature verified (attestation pending protocol verification)",
     auditTrail,
   };
 }

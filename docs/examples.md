@@ -21,11 +21,11 @@ These examples show the transaction shapes a team might hand to a real platform 
 
 ## MPC and Key Management
 
-| Example                         | Technique                                                               |
-| ------------------------------- | ----------------------------------------------------------------------- |
-| `mpc-sealed-bid-auction`        | Additive secret sharing across three competing suppliers                |
-| `mpc-joint-risk-analysis`       | Cross-institution aggregate credit-risk reporting with threshold checks |
-| `quantum-resistant-key-sharing` | Shamir 3-of-5 threshold key distribution with hash-ladder anchoring     |
+| Example                                                                              | Technique                                                                    |
+| ------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------- |
+| `mpc-sealed-bid-auction`                                                             | Additive secret sharing across three competing suppliers                     |
+| `mpc-joint-risk-analysis`                                                            | Cross-institution aggregate credit-risk reporting with threshold checks      |
+| [Quantum-resistant key sharing](../examples/quantum-resistant-key-sharing/README.md) | Recover a signing key with 3 of 5 authenticated shares and verify a document |
 
 ## HSM
 
@@ -37,20 +37,24 @@ These examples show the transaction shapes a team might hand to a real platform 
 
 ## Post-Quantum Cryptography
 
-NIST FIPS 203/204 compliant implementations demonstrating quantum-resistant patterns.
+Local teaching examples using algorithms specified in NIST FIPS 203 and 204.
 
-| Example                            | Technique                                                                      |
-| ---------------------------------- | ------------------------------------------------------------------------------ |
-| `kyber-kem-key-exchange`           | ML-KEM-768 key encapsulation for quantum-resistant key establishment           |
-| `hybrid-kem-settlement`            | X25519 + ML-KEM-768 hybrid KEM for defense-in-depth key exchange               |
-| `quantum-safe-payment`             | End-to-end quantum-safe payment flow using hybrid KEM and ML-DSA-65 signatures |
-| `quantum-safe-merkle-root-payment` | BIP-360-inspired Pay-to-Merkle-Root with post-quantum commitments              |
+| Example                                                            | Technique                                                                                          |
+| ------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------- |
+| `kyber-kem-key-exchange`                                           | ML-KEM-768 key encapsulation for quantum-resistant key establishment                               |
+| `hybrid-kem-settlement`                                            | X25519 + ML-KEM-768 hybrid KEM for defense-in-depth key exchange                                   |
+| [Quantum-safe payment](../examples/quantum-safe-payment/README.md) | Rotated bank credentials, hybrid envelopes and three independent signatures for one SQLite posting |
+| `quantum-safe-merkle-root-payment`                                 | BIP-360-inspired Pay-to-Merkle-Root with post-quantum commitments                                  |
+
+See the [packed SDK interoperability example](../examples/kyber-kem-key-exchange/README.md#packed-sdk-interoperability) for both directions of all six parameter sets.
 
 ## STARK Settlement
 
-| Example                         | Technique                                                                                       |
-| ------------------------------- | ----------------------------------------------------------------------------------------------- |
-| `stark-cross-border-settlement` | Recursive STARK proofs with ML-DSA-65 signatures, multi-rail settlement (Solana, Bitcoin, fiat) |
+| Example                                                                                    | Technique                                                                      |
+| ------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------ |
+| [Account-authorized STARK settlement](../examples/stark-cross-border-settlement/README.md) | Enrolled ML-DSA-65 owner signs externally, replay returns the original receipt |
+
+The [payment TLS demo](../examples/hybrid-kem-settlement/README.md#local-authenticated-transport) exercises peer authentication, credential rotation and the negotiated hybrid group.
 
 ## Integration Sketches
 
@@ -94,9 +98,13 @@ npm run example:hsm-envelope-encryption
 
 # Post-quantum cryptography
 npm run example:kyber-kem
+npm run example:pq-sdk-interop
 npm run example:hybrid-kem
+npm run example:payment-tls
 npm run example:quantum-safe-payment
 npm run example:quantum-safe-merkle-root-payment
+# Local EVM and Fabric mock, shared vector and spend authority (Foundry required)
+npm run example:p2mr-evm
 
 # STARK settlement
 npm run example:stark-settlement
@@ -108,3 +116,9 @@ npm run example:corda-rest
 ```
 
 Full command list in [package.json](../package.json).
+
+The [Merkle-root payment example](../examples/quantum-safe-merkle-root-payment/README.md) includes its v2 byte specification, shared vector and local EVM prerequisites.
+
+### Verify a Stone debit proof
+
+Run `npm run example:stark-settlement -- --real-prover` to verify a genuine local proof before simulated fiat posting. [Prerequisites, trust profile and fixture](../examples/stone-verification/README.md).

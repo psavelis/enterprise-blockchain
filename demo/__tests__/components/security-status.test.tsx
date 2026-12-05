@@ -13,9 +13,11 @@ describe("SecurityStatus", () => {
     expect(screen.getByText("MPC/HSM Status")).toBeInTheDocument();
   });
 
-  it("should show Pending when pqVerified is false", () => {
+  it("should show the omitted signature check when pqVerified is false", () => {
     render(<SecurityStatus pqVerified={false} mpcActive={false} />);
-    expect(screen.getByText("Pending")).toBeInTheDocument();
+    expect(
+      screen.getByText("Signature check not performed"),
+    ).toBeInTheDocument();
   });
 
   it("should show Verified (ML-DSA-65) when pqVerified is true", () => {

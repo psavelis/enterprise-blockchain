@@ -11,6 +11,7 @@ import type {
 } from "../../privacy/domain/entities.js";
 
 export interface BesuRpcProfile {
+  paymentProfile?: "commercial" | "cnsa-2.0";
   rpcUrl: string;
   chainId: number;
   contractAddress: string;

@@ -44,7 +44,7 @@ export interface ProofReport {
   proofHex: string;
   txCount: number;
   proverLatencyMs: number;
-  verificationResult: "VALID" | "INVALID" | "ERROR";
+  verificationResult: "VALID" | "INVALID" | "ERROR" | "SIMULATED";
   proverType: "stone" | "mock";
 }
 

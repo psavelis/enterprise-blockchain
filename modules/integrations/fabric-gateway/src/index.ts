@@ -1,3 +1,7 @@
+import {
+  ledgerPaymentProfile,
+  requireLedgerTransport,
+} from "../../shared/src/payment-transport";
 import { createPrivateKey } from "node:crypto";
 import { readFile } from "node:fs/promises";
 
@@ -43,6 +47,7 @@ export class FabricProfileFactory implements IFabricProfileFactory {
     env: NodeJS.ProcessEnv = process.env,
   ): FabricGatewayProfile {
     const profile: FabricGatewayProfile = {
+      ...ledgerPaymentProfile(env.PAYMENT_PROFILE),
       mspId: getRequiredEnv("FABRIC_MSP_ID", env),
       channelName: getRequiredEnv("FABRIC_CHANNEL_NAME", env),
       chaincodeName: getRequiredEnv("FABRIC_CHAINCODE_NAME", env),
@@ -76,6 +81,11 @@ export class FabricConnectionFactory implements IFabricConnectionFactory {
       span.setAttribute(TelemetryAttributes.BLOCKCHAIN_PLATFORM, "fabric");
       span.setAttribute("fabric.peer_endpoint", profile.peerEndpoint);
 
+      requireLedgerTransport(
+        profile.paymentProfile,
+        "Fabric",
+        "@grpc/grpc-js createSsl and the Fabric peer/orderer TLS stacks",
+      );
       const tlsRootCert = await readFile(profile.tlsCertPath);
       const credentials = grpc.credentials.createSsl(tlsRootCert);
       const options: grpc.ClientOptions = {};
@@ -126,6 +136,11 @@ export class FabricGatewayFactory implements IFabricGatewayFactory {
         profile.chaincodeName,
       );
 
+      requireLedgerTransport(
+        profile.paymentProfile,
+        "Fabric",
+        "@grpc/grpc-js createSsl and the Fabric peer/orderer TLS stacks",
+      );
       const client = await this.connectionFactory.createGrpcClient(profile);
       const identity = await this.connectionFactory.createIdentity(profile);
       const signer = await this.connectionFactory.createSigner(profile);

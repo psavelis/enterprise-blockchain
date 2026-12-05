@@ -39,6 +39,7 @@ export interface MockStarkAdapterConfig {
  * Mock implementation of StarkProofGeneratorPort for testing.
  */
 export class MockStarkAdapter implements StarkProofGeneratorPort {
+  readonly proofMode = "mock" as const;
   private readonly config: Required<MockStarkAdapterConfig>;
   private readonly verificationKeyHash: string;
   private proofCounter = 0n;
@@ -272,6 +273,7 @@ export class MockStarkAdapter implements StarkProofGeneratorPort {
  * Use this for demos where generating 8192 transactions is impractical.
  */
 export class FlexibleMockStarkAdapter implements StarkProofGeneratorPort {
+  readonly proofMode = "mock" as const;
   private readonly baseAdapter: MockStarkAdapter;
   private readonly tier1BatchSize: number;
   private readonly tier2BatchSize: number;

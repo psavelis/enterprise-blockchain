@@ -96,6 +96,7 @@ export {
   StoneProofAdapter,
   createStoneProofAdapter,
   type StoneProofAdapterConfig,
+  type StoneVerificationProfile,
   SolanaDevnetAdapter,
   MockSolanaAdapter,
   type SolanaAdapterConfig,

@@ -1,0 +1,452 @@
+import { createHash } from "node:crypto";
+import { DatabaseSync, type StatementSync } from "node:sqlite";
+import { isAbsolute } from "node:path";
+import { paymentOrderBytes, type PaymentOrder } from "./committee-ledger.js";
+import { BankKeyDirectory, type BankKeyRecord } from "./bank-keys.js";
+import { openCnsaPayment, type CnsaPaymentEnvelope } from "./cnsa-payment.js";
+import { MlDsaSigner } from "./dsa.js";
+import { paymentSigningKeySize } from "./payment-profile.js";
+
+import type {
+  StagingPaymentRequest,
+  StagingProvider,
+} from "./staging-custody.js";
+export const STAGING_PROFILE = "cnsa-2.0" as const;
+const dsa = new MlDsaSigner();
+export interface StagingAccount {
+  id: string;
+  owner: string;
+  cents: number;
+}
+export function stagingAccountBytes(a: StagingAccount) {
+  if (
+    typeof a.id !== "string" ||
+    !a.id ||
+    typeof a.owner !== "string" ||
+    !a.owner ||
+    !Number.isSafeInteger(a.cents) ||
+    a.cents < 0
+  )
+    throw new Error("Invalid opening balance");
+  return Buffer.from(
+    JSON.stringify([
+      "bank-staging-opening/v1",
+      STAGING_PROFILE,
+      a.id,
+      a.owner,
+      a.cents,
+    ]),
+  );
+}
+export interface StagingOfficer {
+  subject: string;
+  handle: string;
+}
+export interface StagingPolicy {
+  revision: number;
+  officers: StagingOfficer[];
+}
+export interface StagingInstruction {
+  sender: string;
+  recipient: string;
+  beneficiary: string;
+  cents: number;
+  nonce: string;
+  expiresAt: number;
+}
+export interface StagingApproval extends StagingOfficer {
+  policyRevision: number;
+  signature: string;
+}
+export function encodeStagingPolicy(p: StagingPolicy) {
+  return Buffer.from(
+    JSON.stringify([
+      "bank-approval-policy/v1",
+      STAGING_PROFILE,
+      p.revision,
+      p.officers.map((m) => [m.subject, m.handle]),
+    ]),
+  );
+}
+export function stagingPaymentOrder(i: StagingInstruction): PaymentOrder {
+  for (const field of [i.sender, i.recipient, i.beneficiary, i.nonce])
+    if (typeof field !== "string" || !field || field.length > 256)
+      throw new Error("Invalid payment identity or nonce");
+  const commitment = JSON.stringify([
+    "staging-payment/v1",
+    STAGING_PROFILE,
+    i.sender,
+    i.recipient,
+    i.beneficiary,
+    i.cents,
+    i.nonce,
+    i.expiresAt,
+  ]);
+  const order: PaymentOrder = {
+    source: i.sender,
+    beneficiary: i.beneficiary,
+    currency: "EUR",
+    cents: i.cents,
+    nonce: i.nonce,
+    expiresAt: i.expiresAt,
+    instructionHash: createHash("sha384").update(commitment).digest("hex"),
+  };
+  paymentOrderBytes(order, STAGING_PROFILE);
+  return order;
+}
+export function verifyStagingReceipt(
+  instruction: StagingInstruction,
+  reply: unknown,
+): string {
+  const expected = createHash("sha384")
+    .update(
+      paymentOrderBytes(stagingPaymentOrder(instruction), STAGING_PROFILE),
+    )
+    .digest("hex");
+  if (
+    !reply ||
+    typeof reply !== "object" ||
+    !("receipt" in reply) ||
+    reply.receipt !== expected
+  )
+    throw new Error("Missing or mismatched settlement receipt");
+  return expected;
+}
+export function encodeStagingApproval(
+  p: StagingPolicy,
+  m: StagingOfficer,
+  order: PaymentOrder,
+) {
+  return Buffer.from(
+    JSON.stringify([
+      "bank-staging-approval/v1",
+      encodeStagingPolicy(p).toString("base64"),
+      m.subject,
+      m.handle,
+      paymentOrderBytes(order, STAGING_PROFILE).toString("base64"),
+    ]),
+  );
+}
+
+/** One local SQLite filesystem with a single fenced primary. All mutable authorization checks and both account updates share its write lock. */
+export class StagingStore {
+  readonly #db: DatabaseSync;
+  readonly #root: Buffer;
+  readonly #enrollments: StatementSync;
+  constructor(
+    file: string,
+    registrarPublicKey: Buffer,
+    private readonly now = Date.now,
+  ) {
+    if (
+      !isAbsolute(file) ||
+      registrarPublicKey.length !== paymentSigningKeySize(STAGING_PROFILE)
+    )
+      throw new Error("Persistent database and enrolled registrar required");
+    this.#root = Buffer.from(registrarPublicKey);
+    this.#db = new DatabaseSync(file);
+    try {
+      this.#db.exec(`PRAGMA busy_timeout=5000;
+        PRAGMA synchronous=FULL;
+        CREATE TABLE IF NOT EXISTS st_anchor(id INTEGER PRIMARY KEY CHECK(id=1), key TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS st_bank(id INTEGER PRIMARY KEY, subject TEXT NOT NULL,purpose TEXT NOT NULL, revision INTEGER NOT NULL,handle TEXT NOT NULL, record TEXT NOT NULL,signature TEXT NOT NULL, UNIQUE(subject,purpose,revision));
+        CREATE TABLE IF NOT EXISTS st_policy(revision INTEGER PRIMARY KEY, document TEXT NOT NULL, signature TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS st_account(id TEXT PRIMARY KEY NOT NULL, owner TEXT NOT NULL,cents INTEGER NOT NULL CHECK(cents>=0),opening TEXT NOT NULL,signature TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS st_posting(nonce TEXT PRIMARY KEY NOT NULL,receipt TEXT NOT NULL,order_bytes TEXT NOT NULL,policy_revision INTEGER NOT NULL,approvals TEXT NOT NULL);`);
+      // Keep the statement alive for the full lifetime of its SQLite iterators.
+      this.#enrollments = this.#db.prepare(
+        "SELECT record,signature FROM st_bank ORDER BY id",
+      );
+      this.#db
+        .prepare("INSERT OR IGNORE INTO st_anchor VALUES(1,?)")
+        .run(this.#root.toString("base64"));
+      if (
+        this.#db.prepare("SELECT key FROM st_anchor WHERE id=1").get()?.key !==
+        this.#root.toString("base64")
+      )
+        throw new Error("Registrar trust anchor mismatch");
+    } catch (e) {
+      this.close();
+      throw e;
+    }
+  }
+  close() {
+    this.#db.close();
+  }
+  private transaction<T>(work: () => T): T {
+    this.#db.exec("BEGIN IMMEDIATE");
+    try {
+      const value = work();
+      this.#db.exec("COMMIT");
+      return value;
+    } catch (e) {
+      this.#db.exec("ROLLBACK");
+      throw e;
+    }
+  }
+  directory(): BankKeyDirectory {
+    const directory = new BankKeyDirectory(
+      this.#root,
+      this.now,
+      STAGING_PROFILE,
+    );
+    for (const row of this.#enrollments.iterate())
+      directory.publish(
+        JSON.parse(String(row.record)) as BankKeyRecord,
+        Buffer.from(String(row.signature), "base64"),
+      );
+    return directory;
+  }
+  enroll(record: BankKeyRecord, signature: string) {
+    this.transaction(() => {
+      if (
+        !record.subject ||
+        !record.handle ||
+        ![
+          "instruction-signing",
+          "envelope-decryption",
+          "officer-approval",
+        ].includes(record.purpose) ||
+        typeof record.revoked !== "boolean"
+      )
+        throw new Error("Invalid staged bank enrollment");
+      const directory = this.directory();
+      directory.publish(record, Buffer.from(signature, "base64"));
+      const previous = this.#db
+        .prepare(
+          "SELECT record FROM st_bank WHERE handle=? ORDER BY id DESC LIMIT 1",
+        )
+        .get(record.handle);
+      if (record.revoked) {
+        const current = this.#db
+          .prepare(
+            "SELECT handle FROM st_bank WHERE subject=? AND purpose=? ORDER BY revision DESC LIMIT 1",
+          )
+          .get(record.subject, record.purpose);
+        if (!previous || current?.handle !== record.handle)
+          throw new Error("Revocation requires current custody handle");
+      }
+      if (previous) {
+        const prior = JSON.parse(String(previous.record)) as BankKeyRecord;
+        if (
+          !record.revoked ||
+          prior.revoked ||
+          prior.purpose !== record.purpose ||
+          prior.subject !== record.subject ||
+          prior.publicKey !== record.publicKey
+        )
+          throw new Error("Retired or reused custody handle");
+      }
+      this.#db
+        .prepare(
+          "INSERT INTO st_bank(subject,purpose,revision,handle,record,signature) VALUES(?,?,?,?,?,?)",
+        )
+        .run(
+          record.subject,
+          record.purpose,
+          record.revision,
+          record.handle,
+          JSON.stringify(record),
+          signature,
+        );
+    });
+  }
+  setPolicy(policy: StagingPolicy, signature: string) {
+    this.transaction(() => {
+      const prior = this.#db
+        .prepare("SELECT MAX(revision) AS rev FROM st_policy")
+        .get();
+      if (
+        !Number.isSafeInteger(policy.revision) ||
+        policy.revision !== Number(prior?.rev ?? 0) + 1
+      )
+        throw new Error("Stale approval policy revision");
+      if (
+        !dsa.verify(
+          encodeStagingPolicy(policy),
+          Buffer.from(signature, "base64"),
+          this.#root,
+          "ml-dsa-87",
+        )
+      )
+        throw new Error("Untrusted approval policy");
+      this.members(policy, this.directory());
+      this.#db
+        .prepare("INSERT INTO st_policy VALUES(?,?,?)")
+        .run(policy.revision, JSON.stringify(policy), signature);
+    });
+  }
+  policy(): StagingPolicy {
+    const row = this.#db
+      .prepare(
+        "SELECT document,signature FROM st_policy ORDER BY revision DESC LIMIT 1",
+      )
+      .get();
+    if (!row) throw new Error("No approval policy enrolled");
+    const policy = JSON.parse(String(row.document)) as StagingPolicy;
+    if (
+      !dsa.verify(
+        encodeStagingPolicy(policy),
+        Buffer.from(String(row.signature), "base64"),
+        this.#root,
+        "ml-dsa-87",
+      )
+    )
+      throw new Error("Untrusted approval policy");
+    return policy;
+  }
+  private members(policy: StagingPolicy, directory: BankKeyDirectory) {
+    if (
+      policy.officers.length !== 3 ||
+      new Set(policy.officers.map((m) => m.subject)).size !== 3
+    )
+      throw new Error("Three distinct officers required");
+    const records = policy.officers.map((m) =>
+      directory.resolve(m.subject, "officer-approval", m.handle),
+    );
+    if (new Set(records.map((r) => r.publicKey)).size !== 3)
+      throw new Error("Independent officer keys required");
+    return records;
+  }
+  openAccount(account: StagingAccount, signature: string) {
+    const bytes = stagingAccountBytes(account);
+    if (
+      !dsa.verify(
+        bytes,
+        Buffer.from(signature, "base64"),
+        this.#root,
+        "ml-dsa-87",
+      )
+    )
+      throw new Error("Untrusted account opening");
+    this.transaction(() => {
+      const prior = this.#db
+        .prepare("SELECT opening FROM st_account WHERE id=?")
+        .get(account.id);
+      if (prior) {
+        if (prior.opening !== bytes.toString())
+          throw new Error("Conflicting account opening");
+        return;
+      }
+      this.#db
+        .prepare("INSERT INTO st_account VALUES(?,?,?,?,?)")
+        .run(
+          account.id,
+          account.owner,
+          account.cents,
+          bytes.toString(),
+          signature,
+        );
+    });
+  }
+  balance(id: string) {
+    return Number(this.account(id).cents);
+  }
+  private account(id: string) {
+    const a = this.#db
+      .prepare("SELECT owner,cents FROM st_account WHERE id=?")
+      .get(id);
+    if (!a) throw new Error("Unknown staging account");
+    return a;
+  }
+  receive(provider: StagingProvider, expectedSender: string, input: unknown) {
+    if (!input || typeof input !== "object")
+      throw new Error("Missing payment envelope");
+    const envelope = input as CnsaPaymentEnvelope;
+    const bytes = openCnsaPayment(
+      this.directory(),
+      provider,
+      {
+        sender: expectedSender,
+        recipient: provider.subject,
+        reference: envelope.reference,
+      },
+      envelope,
+    );
+    const request = JSON.parse(bytes.toString()) as StagingPaymentRequest;
+    return this.#settle(envelope, request.instruction, request.approvals);
+  }
+  #settle(
+    envelope: CnsaPaymentEnvelope,
+    instruction: StagingInstruction,
+    approvals: StagingApproval[],
+  ) {
+    return this.transaction(() => {
+      if (
+        instruction.sender !== envelope.sender ||
+        instruction.recipient !== envelope.recipient ||
+        instruction.nonce !== envelope.reference
+      )
+        throw new Error("Payment route mismatch");
+      const directory = this.directory();
+      directory.resolve(
+        instruction.sender,
+        "instruction-signing",
+        envelope.signingHandle,
+      );
+      directory.resolve(
+        instruction.recipient,
+        "envelope-decryption",
+        envelope.recipientHandle,
+      );
+      const order = stagingPaymentOrder(instruction);
+      const bytes = paymentOrderBytes(order, STAGING_PROFILE);
+      const receipt = createHash("sha384").update(bytes).digest("hex");
+      const existing = this.#db
+        .prepare("SELECT receipt FROM st_posting WHERE nonce=?")
+        .get(order.nonce);
+      if (existing) {
+        if (existing.receipt !== receipt) throw new Error("Nonce already used");
+        return receipt;
+      }
+      const policy = this.policy();
+      const officers = this.members(policy, directory);
+      if (!Array.isArray(approvals) || approvals.length !== officers.length)
+        throw new Error("Three independent approvals required");
+      for (const officer of officers) {
+        const approval = approvals.find(
+          (a) => a.subject === officer.subject && a.handle === officer.handle,
+        );
+        if (
+          !approval ||
+          approval.policyRevision !== policy.revision ||
+          !dsa.verify(
+            encodeStagingApproval(policy, approval, order),
+            Buffer.from(approval.signature, "base64"),
+            Buffer.from(officer.publicKey, "base64"),
+            "ml-dsa-87",
+          )
+        )
+          throw new Error("Officer approval refused");
+      }
+      if (this.now() >= order.expiresAt) throw new Error("Expired payment");
+      const source = this.account(order.source),
+        beneficiary = this.account(order.beneficiary);
+      if (
+        source.owner !== instruction.sender ||
+        beneficiary.owner !== instruction.recipient
+      )
+        throw new Error("Account owner mismatch");
+      if (
+        Number(source.cents) < order.cents ||
+        !Number.isSafeInteger(Number(beneficiary.cents) + order.cents)
+      )
+        throw new Error("Invalid settlement balance");
+      const update = this.#db.prepare(
+        "UPDATE st_account SET cents=cents+? WHERE id=?",
+      );
+      update.run(-order.cents, order.source);
+      update.run(order.cents, order.beneficiary);
+      this.#db
+        .prepare("INSERT INTO st_posting VALUES(?,?,?,?,?)")
+        .run(
+          order.nonce,
+          receipt,
+          bytes.toString(),
+          policy.revision,
+          JSON.stringify(approvals),
+        );
+      return receipt;
+    });
+  }
+}

@@ -42,16 +42,10 @@ export function useLiveLogs(
       try {
         const event = JSON.parse(e.data as string) as SettlementEvent;
 
-        // Track completion to distinguish expected close from error
-        // proof:report is the final event, so mark as complete when received
-        if (event.type === "complete" || event.type === "proof:report") {
-          completedRef.current = true;
-        }
-
         onEventRef.current(event);
-
-        // Close the connection gracefully after proof report (final event)
-        if (event.type === "proof:report") {
+        // A proof report precedes the terminal settlement decision.
+        if (event.type === "complete" || event.type === "error") {
+          completedRef.current = true;
           eventSource.close();
         }
       } catch {
@@ -61,7 +55,6 @@ export function useLiveLogs(
 
     eventSource.onerror = () => {
       // Only report error if stream closed unexpectedly (before completion)
-      // completedRef.current being true means we received complete or proof:report
       if (!completedRef.current) {
         onErrorRef.current?.("Connection lost");
       }

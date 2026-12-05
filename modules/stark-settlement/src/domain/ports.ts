@@ -42,6 +42,7 @@ import type {
  * - MockProofAdapter: Simulated proofs for testing
  */
 export interface StarkProofGeneratorPort {
+  readonly proofMode?: "stone" | "mock";
   /**
    * Generate a base proof for a single transaction.
    *
@@ -80,7 +81,10 @@ export interface StarkProofGeneratorPort {
    * @param blockProof - The block proof to verify
    * @returns true if proof is valid
    */
-  verifyBlockProof(blockProof: Tier2BlockProof): Promise<boolean>;
+  verifyBlockProof(
+    blockProof: Tier2BlockProof,
+    entry?: OutboxEntry,
+  ): Promise<boolean>;
 
   /**
    * Get the verification key hash for the current proof system.
@@ -100,6 +104,14 @@ export interface StarkProofGeneratorPort {
  * - PostgresLedgerStore: For production (future)
  */
 export interface LedgerPersistencePort {
+  getStateRoot(): string;
+  /** Compare-and-swap the state root, balances, proof and idempotency record in one commit. */
+  commitPosting(
+    tx: LedgerTransaction,
+    proof: BaseProof,
+    before: string,
+    after: string,
+  ): Promise<boolean>;
   // ─── Accounts ───────────────────────────────────────────────────────────
 
   /**
@@ -646,4 +658,21 @@ export interface EventEmitterPort {
     eventType: T,
     handler: (event: Extract<SettlementEvent, { type: T }>) => void,
   ): { unsubscribe: () => void };
+}
+
+/**
+ * Context containing all dependencies for the settlement layer.
+ *
+ * Follows dependency injection pattern for testability.
+ */
+export interface SettlementContext {
+  readonly clock: ClockPort;
+  readonly ledgerStore: LedgerPersistencePort;
+  readonly outboxStore: OutboxPort;
+  readonly offsetStore: OffsetTrackingPort;
+  readonly starkProver: StarkProofGeneratorPort;
+  readonly dilithium: DilithiumSigningPort;
+  readonly transactionSigning: TransactionSigningPort;
+  readonly auditLog: AuditPort;
+  readonly events: EventEmitterPort;
 }

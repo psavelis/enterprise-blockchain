@@ -1,4 +1,5 @@
 export interface CordaGatewayProfile {
+  paymentProfile?: "commercial" | "cnsa-2.0";
   baseUrl: string;
   network: string;
   bearerToken: string;
@@ -6,6 +7,7 @@ export interface CordaGatewayProfile {
 }
 
 export interface CordaGatewayRequest {
+  paymentProfile?: "commercial" | "cnsa-2.0";
   method: "POST";
   url: string;
   headers: Record<string, string>;

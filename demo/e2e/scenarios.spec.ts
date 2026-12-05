@@ -72,7 +72,7 @@ test.describe("All Scenarios E2E", () => {
         await expect(page).toHaveURL(/\/results/, { timeout: 60_000 });
 
         // Verify results page shows expected content
-        await expect(page.getByText("Settlement Complete")).toBeVisible();
+        await expect(page.getByText("Settlement receipt")).toBeVisible();
         await expect(page.getByText("STARK Block Proof")).toBeVisible();
       });
     });
@@ -99,7 +99,7 @@ test.describe("All Scenarios E2E", () => {
 
         // Wait for completion
         await expect(page).toHaveURL(/\/results/, { timeout: 60_000 });
-        await expect(page.getByText("Settlement Complete")).toBeVisible();
+        await expect(page.getByText("Settlement receipt")).toBeVisible();
       });
     }
   });

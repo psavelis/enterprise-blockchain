@@ -35,8 +35,8 @@ test.describe("Full Settlement Flow E2E", () => {
       await expect(page).toHaveURL(/\/results/, { timeout: 30_000 });
 
       // 3. Results - Verify settlement outcome
-      await expect(page.getByText("Settlement Complete")).toBeVisible();
-      await expect(page.getByText("Verified", { exact: true })).toBeVisible();
+      await expect(page.getByText("Settlement receipt")).toBeVisible();
+      await expect(page.getByTestId("receipt-status")).toHaveText("Simulated");
       await expect(page.getByText("STARK Block Proof")).toBeVisible();
 
       // Verify Solana-specific confirmation
@@ -46,7 +46,7 @@ test.describe("Full Settlement Flow E2E", () => {
       // Verify security status
       await expect(page.getByText("Post-Quantum Signature")).toBeVisible();
       await expect(page.getByText("MPC/HSM Status")).toBeVisible();
-      await expect(page.getByText("Active")).toBeVisible();
+      await expect(page.getByText("Inactive", { exact: true })).toBeVisible();
 
       // 4. Return to dashboard
       await page.getByRole("button", { name: /Start New Settlement/i }).click();
@@ -112,7 +112,7 @@ test.describe("Full Settlement Flow E2E", () => {
       await expect(page).toHaveURL(/\/results/, { timeout: 30_000 });
 
       // Verify completion
-      await expect(page.getByText("Settlement Complete")).toBeVisible();
+      await expect(page.getByText("Settlement receipt")).toBeVisible();
       await expect(page.getByText("STARK Block Proof")).toBeVisible();
     });
   });
@@ -124,7 +124,7 @@ test.describe("Full Settlement Flow E2E", () => {
       await page.getByText("Food Recall").first().click();
       await page.getByRole("button", { name: /Start Settlement/i }).click();
       await expect(page).toHaveURL(/\/results/, { timeout: 30_000 });
-      await expect(page.getByText("Settlement Complete")).toBeVisible();
+      await expect(page.getByText("Settlement receipt")).toBeVisible();
 
       // Start new settlement
       await page.getByRole("button", { name: /Start New Settlement/i }).click();
@@ -139,7 +139,7 @@ test.describe("Full Settlement Flow E2E", () => {
 
       await page.getByRole("button", { name: /Start Settlement/i }).click();
       await expect(page).toHaveURL(/\/results/, { timeout: 30_000 });
-      await expect(page.getByText("Settlement Complete")).toBeVisible();
+      await expect(page.getByText("Settlement receipt")).toBeVisible();
       await expect(page.getByText(/Bitcoin/).first()).toBeVisible();
     });
   });
@@ -225,7 +225,7 @@ test.describe("Performance and Responsiveness", () => {
     await expect(page).toHaveURL(/\/results/, { timeout: 30_000 });
 
     // Results should be visible on mobile
-    await expect(page.getByText("Settlement Complete")).toBeVisible();
+    await expect(page.getByText("Settlement receipt")).toBeVisible();
   });
 });
 
