@@ -23,6 +23,12 @@ test("Recovery authenticates the roster, threshold, public key and document comm
   const doc = Buffer.from("Supplier invoice");
   const signature = await certifyDocument(record, trust, shares.slice(2), doc);
   assert(verifyDocument(record, trust, doc, signature));
+  const submitted = Buffer.from(doc);
+  const pending = certifyDocument(record, trust, shares.slice(0, 3), submitted);
+  submitted.fill(0);
+  const approved = await pending;
+  assert(verifyDocument(record, trust, doc, approved));
+  assert(!verifyDocument(record, trust, submitted, approved));
   assert(!verifyDocument(record, trust, Buffer.from("Replacement"), signature));
   assert(
     !verifyDocument(record, { ...trust, ceremonyId: "old" }, doc, signature),
