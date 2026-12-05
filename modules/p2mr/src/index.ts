@@ -143,3 +143,9 @@ export {
 } from "./adapters";
 
 export { encodeSpendMessage, type SpendTerms } from "./spend-message";
+
+export {
+  AttestationVerifier,
+  attestationBytes,
+  type AttestationChallenge,
+} from "./attestation";
