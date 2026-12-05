@@ -585,3 +585,5 @@ export type {
 export * from "./bank-keys.js";
 
 export * from "./committee-ledger.js";
+
+export * from "./recovery.js";

@@ -92,7 +92,7 @@ Three examples cover off-chain cryptographic techniques that complement the ledg
 
 1. `mpc-sealed-bid-auction`: Sealed-bid procurement auction using additive secret sharing across three competing suppliers.
 2. `mpc-joint-risk-analysis`: Cross-institution aggregate credit-risk reporting with secret-shared inputs and threshold checks.
-3. `quantum-resistant-key-sharing`: Threshold key distribution with Shamir secret sharing (3-of-5) and hash-ladder anchoring.
+3. `quantum-resistant-key-sharing`: Recover an ML-DSA-65 key with three authenticated shares and verify document provenance.
 
 ## HSM Key Management Examples
 

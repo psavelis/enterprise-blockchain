@@ -216,7 +216,7 @@ export class QuantumResistantVault {
     return { publicRoot: current, depth, scheme: "sha256-chain" };
   }
 
-  /** Anchor data with a hash-ladder proof (no asymmetric key involved). */
+  /** @deprecated Unsigned educational metadata. Use verifyDocument for provenance. */
   anchorWithPostQuantumProof(data: string): QuantumResistantAnchor {
     const ladder = this.createHashLadder(256);
 

@@ -38,7 +38,7 @@ Use this repository for architecture reviews, interviews, and technical demonstr
 | Aid voucher reconciliation    | `examples/aid-voucher-reconciliation/index.ts`    | `modules/aid-settlement/src/index.ts` | `docs/architecture/platform-decision-matrix.md` | `docs/architecture/integration-boundaries.md`      |
 | MPC sealed-bid auction        | `examples/mpc-sealed-bid-auction/index.ts`        | `modules/mpc/src/index.ts`            | `docs/architecture/mpc-quantum-resistance.md`   | `docs/architecture/integration-boundaries.md`      |
 | MPC joint risk analysis       | `examples/mpc-joint-risk-analysis/index.ts`       | `modules/mpc/src/index.ts`            | `docs/architecture/mpc-quantum-resistance.md`   | `docs/architecture/integration-boundaries.md`      |
-| Quantum-resistant key sharing | `examples/quantum-resistant-key-sharing/index.ts` | `modules/mpc/src/quantum.ts`          | `docs/architecture/mpc-quantum-resistance.md`   | `docs/architecture/integration-boundaries.md`      |
+| Quantum-resistant key sharing | `examples/quantum-resistant-key-sharing/index.ts` | `modules/mpc/src/recovery.ts`         | `docs/architecture/mpc-quantum-resistance.md`   | `docs/architecture/integration-boundaries.md`      |
 
 For the MPC and quantum-resistance scenarios, the protocol and integration columns point to the architecture notes because these examples are intentionally off-chain and are not mapped to a single ledger adapter implementation.
 
