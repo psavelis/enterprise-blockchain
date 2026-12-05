@@ -40,6 +40,8 @@ jobs:
           node --import tsx examples/quantum-safe-payment/staging-transport-check.mjs | tee "$RUNNER_TEMP/payment-evidence/transport.log"
           node --import tsx --test tests/integrations/strict-ledger-transport.test.ts | tee "$RUNNER_TEMP/payment-evidence/ledger.log"
       - name: Check release trust and exercise pack through promotion
+        env:
+          SDK_TEST_OFFLINE_PROMOTION: "1"
         run: |
           set -o pipefail
           node --test tests/release/sdk-release.test.mjs | tee "$RUNNER_TEMP/payment-evidence/trust.log"
@@ -47,7 +49,7 @@ jobs:
       - name: Check custody, receiver restart and posting
         run: |
           set -o pipefail
-          node --import tsx --test tests/staging-custody.test.ts tests/staging-payment.e2e.ts | tee "$RUNNER_TEMP/payment-evidence/settlement.log"
+          npm run test:e2e:staging | tee "$RUNNER_TEMP/payment-evidence/settlement.log"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
