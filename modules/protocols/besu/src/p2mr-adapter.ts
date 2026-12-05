@@ -14,6 +14,7 @@
 
 import {
   Contract,
+  getBytes,
   type ContractRunner,
   type TransactionResponse,
 } from "ethers";
@@ -53,9 +54,11 @@ const P2MR_REGISTRY_ABI = [
   "event OutputSpent(bytes32 indexed outputId, bytes32 leafHash, address indexed relayer, address indexed recipient, uint256 value, uint256 spentAt)",
 
   // Write functions
-  "function createOutput(bytes32 merkleRoot, bytes32 metadataHash) external payable returns (bytes32 outputId)",
-  "function createOutputWithId(bytes32 outputId, bytes32 merkleRoot, bytes32 metadataHash) external payable",
-  "function spend(bytes32 outputId, bytes32 leafHash, bytes32[] calldata merkleProof, uint256 proofPositions, address payable recipient) external",
+  "function createOutputV2(bytes32 merkleRoot, bytes32 metadataHash) external payable returns (bytes32 outputId)",
+  "function createOutputWithIdV2(bytes32 outputId, bytes32 merkleRoot, bytes32 metadataHash) external payable",
+  "function spendV2(bytes32 outputId, bytes32 leafHash, bytes32[] calldata merkleProof, uint256 proofPositions, address payable recipient) external",
+
+  "function spendMessageV2(bytes32 outputId, bytes32 leafHash, address recipient) view returns (bytes)",
 
   // Read functions
   "function getOutput(bytes32 outputId) external view returns (tuple(bytes32 merkleRoot, uint256 value, address creator, uint256 createdAt, bytes32 metadataHash, bool spent))",
@@ -117,7 +120,7 @@ export class BesuP2MRAdapter implements IP2MRProtocolAdapter {
       ? this.#toBytes32(metadataHash)
       : "0x0000000000000000000000000000000000000000000000000000000000000000";
 
-    const tx = (await this.#contract.getFunction("createOutput")(
+    const tx = (await this.#contract.getFunction("createOutputV2")(
       merkleRootBytes,
       metadataBytes,
       { value },
@@ -179,7 +182,7 @@ export class BesuP2MRAdapter implements IP2MRProtocolAdapter {
       ? this.#toBytes32(metadataHash)
       : "0x0000000000000000000000000000000000000000000000000000000000000000";
 
-    const tx = (await this.#contract.getFunction("createOutputWithId")(
+    const tx = (await this.#contract.getFunction("createOutputWithIdV2")(
       outputIdBytes,
       merkleRootBytes,
       metadataBytes,
@@ -214,9 +217,16 @@ export class BesuP2MRAdapter implements IP2MRProtocolAdapter {
    * 3. Transfers value to recipient
    */
   async spend(proof: SpendProof, recipient: string): Promise<P2MRSpendResult> {
-    // Step 1: Off-chain ML-DSA-65 verification
-    // Build message hash (would be transaction hash in real implementation)
-    const messageHash = this.#buildSpendMessage(proof.outputId, recipient);
+    const leafHash = hashScriptLeaf(proof.revealedLeaf);
+    const messageHash = getBytes(
+      String(
+        await this.#contract.getFunction("spendMessageV2")(
+          this.#toBytes32(proof.outputId),
+          this.#toBytes32(leafHash),
+          recipient,
+        ),
+      ),
+    );
 
     const scriptResult = interpretScript({
       leaf: proof.revealedLeaf,
@@ -229,14 +239,13 @@ export class BesuP2MRAdapter implements IP2MRProtocolAdapter {
       throw new Error(`Script verification failed: ${scriptResult.reason}`);
     }
 
-    // Step 2: Prepare Merkle proof for on-chain verification
-    const leafHash = hashScriptLeaf(proof.revealedLeaf);
+    // Prepare the ordered path for the registry.
     const { proofHashes, proofPositions } = this.#encodeMerkleProof(
       proof.merkleProof,
     );
 
     // Step 3: Submit spend transaction
-    const tx = (await this.#contract.getFunction("spend")(
+    const tx = (await this.#contract.getFunction("spendV2")(
       this.#toBytes32(proof.outputId),
       this.#toBytes32(leafHash),
       proofHashes,
@@ -391,14 +400,5 @@ export class BesuP2MRAdapter implements IP2MRProtocolAdapter {
     }
 
     return { proofHashes, proofPositions };
-  }
-
-  /**
-   * Build the message to sign for spending.
-   */
-  #buildSpendMessage(outputId: string, recipient: string): Uint8Array {
-    // In production, this would be a properly structured transaction hash
-    const message = `P2MR_SPEND:${outputId}:${recipient}:${Date.now()}`;
-    return new TextEncoder().encode(message);
   }
 }

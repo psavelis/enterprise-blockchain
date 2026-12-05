@@ -49,6 +49,7 @@
     "example:hybrid-kem": "tsx examples/hybrid-kem-settlement/index.ts",
     "example:quantum-safe-payment": "tsx examples/quantum-safe-payment/index.ts",
     "example:quantum-safe-merkle-root-payment": "tsx examples/quantum-safe-merkle-root-payment/index.ts",
+    "example:p2mr-evm": "tsx examples/quantum-safe-merkle-root-payment/local-evm.ts",
     "example:stark-settlement": "tsx examples/stark-cross-border-settlement/index.ts",
     "example:hsm-pkcs11": "tsx examples/hsm-real-pkcs11/index.ts",
     "sbom": "cyclonedx-npm --output-file sbom.json --output-format JSON",
