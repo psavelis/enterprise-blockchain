@@ -140,7 +140,7 @@ The number (512/768/1024) refers to the module dimension `k` of the underlying p
 
 | Component               | Protects                                                                      | Mechanism                                        | Quantum safe?                       |
 | ----------------------- | ----------------------------------------------------------------------------- | ------------------------------------------------ | ----------------------------------- |
-| `QuantumResistantVault` | Key material at rest — how a signing key is _stored_ across parties           | Shamir SSS over GF(2³¹−1) + SHA-256 hash ladders | Yes — no asymmetric crypto involved |
+| `QuantumResistantVault` | Legacy integer-sharing exercise                                               | Shamir SSS over GF(2³¹−1) + SHA-256 hash ladders | Yes — no asymmetric crypto involved |
 | `KyberKem`              | Key material _in transit_ — how a session key is _established_ over a channel | ML-KEM encapsulation                             | Yes — MLWE lattice                  |
 
 In a complete post-quantum architecture you need both: `KyberKem` to establish the channel key, then `QuantumResistantVault` to distribute long-term secret keys among custodians.
@@ -326,3 +326,7 @@ Migration steps:
 3. When the Fabric endorsement policy and Besu tx format support native PQ signatures, retire the ECDSA lane
 
 The `modules/mpc/src/dsa.ts` module is designed to slot into this migration path: it produces raw byte arrays that wire directly into any signing layer.
+
+## Recoverable document signing
+
+The key-sharing example uses authenticated byte-wise Shamir shares of a full ML-DSA-65 key. Its signed ceremony record authenticates the enrolled document key, threshold and share roster. A historical integer or independent hash ladder supplies no signer identity. [Run the example](../../examples/quantum-resistant-key-sharing/README.md).

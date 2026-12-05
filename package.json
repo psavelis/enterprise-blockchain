@@ -67,6 +67,7 @@
     "@opentelemetry/sdk-node": "^0.214.0",
     "@opentelemetry/semantic-conventions": "^1.40.0",
     "ethers": "^6.16.0",
+    "shamir-secret-sharing": "^0.0.4",
     "starknet": "^9.4.2"
   },
   "devDependencies": {

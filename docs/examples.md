@@ -21,11 +21,11 @@ These examples show the transaction shapes a team might hand to a real platform 
 
 ## MPC and Key Management
 
-| Example                         | Technique                                                               |
-| ------------------------------- | ----------------------------------------------------------------------- |
-| `mpc-sealed-bid-auction`        | Additive secret sharing across three competing suppliers                |
-| `mpc-joint-risk-analysis`       | Cross-institution aggregate credit-risk reporting with threshold checks |
-| `quantum-resistant-key-sharing` | Shamir 3-of-5 threshold key distribution with hash-ladder anchoring     |
+| Example                                                                              | Technique                                                                    |
+| ------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------- |
+| `mpc-sealed-bid-auction`                                                             | Additive secret sharing across three competing suppliers                     |
+| `mpc-joint-risk-analysis`                                                            | Cross-institution aggregate credit-risk reporting with threshold checks      |
+| [Quantum-resistant key sharing](../examples/quantum-resistant-key-sharing/README.md) | Recover a signing key with 3 of 5 authenticated shares and verify a document |
 
 ## HSM
 
