@@ -185,6 +185,8 @@ export interface IP2MRProtocolAdapter
  * Configuration for P2MR protocol adapter.
  */
 export interface P2MRProtocolConfig {
+  /** Explicit 32-byte spend domain for a Fabric mock channel. */
+  spendDomain?: string;
   /** Contract address (Besu) or chaincode name (Fabric). */
   contractAddress?: string;
   chaincodeName?: string;

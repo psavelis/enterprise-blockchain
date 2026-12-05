@@ -1,5 +1,7 @@
 # P2MR: Pay-to-Merkle-Root Quantum-Safe Outputs
 
+The [v2 wire format and settlement authority](../examples/quantum-safe-merkle-root-payment/README.md) govern the implemented Merkle-root spend path. Existing untagged roots require operator migration planning.
+
 BIP-360-inspired pattern for quantum-proof transaction outputs using Merkle root commitments.
 
 ## When to Use
@@ -127,7 +129,7 @@ class P2MRScriptInterpreter {
 2. Verify public key hashes: SHA-256(witness.publicKey) ∈ leaf.publicKeyHashes
 3. Execute condition-specific logic:
    - ml-dsa-65-sig: verify ML-DSA-65 signature
-   - timelock: check witness.timestamp >= leaf.locktime, then verify signature
+   - timelock: check verifierTime >= leaf.locktime, then verify signature
    - multisig-ml-dsa: count valid signatures >= leaf.threshold
    - hsm-attested-sig: verify HSM attestation, then verify signature
 4. Return verification result with audit trail
@@ -158,14 +160,14 @@ Is output conditional on time?
 
 ## Security Properties
 
-| Property                       | Mechanism                                  |
-| ------------------------------ | ------------------------------------------ |
-| Quantum-resistant storage      | Only Merkle root on-chain (no public keys) |
-| Quantum-resistant verification | ML-DSA-65 (NIST FIPS 204)                  |
-| Hash collision resistance      | SHA-256 (128-bit post-quantum security)    |
-| Replay prevention              | Spend message includes outputId            |
-| Timelock enforcement           | On-chain block.timestamp verification      |
-| Multi-party authorization      | Threshold signature verification           |
+| Property                       | Mechanism                                             |
+| ------------------------------ | ----------------------------------------------------- |
+| Quantum-resistant storage      | Only Merkle root on-chain (no public keys)            |
+| Quantum-resistant verification | ML-DSA-65 (NIST FIPS 204)                             |
+| Hash collision resistance      | SHA-256 (128-bit post-quantum security)               |
+| Replay prevention              | Spend message includes outputId                       |
+| Timelock enforcement           | Verifier block time (mock ledger clock in simulators) |
+| Multi-party authorization      | Threshold signature verification                      |
 
 ## Anti-patterns
 

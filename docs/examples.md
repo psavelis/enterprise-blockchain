@@ -97,7 +97,7 @@ npm run example:kyber-kem
 npm run example:hybrid-kem
 npm run example:quantum-safe-payment
 npm run example:quantum-safe-merkle-root-payment
-# Local EVM, shared vector and recipient-bound settlement (Foundry required)
+# Local EVM and Fabric mock, shared vector and spend authority (Foundry required)
 npm run example:p2mr-evm
 
 # STARK settlement
