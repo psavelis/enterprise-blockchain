@@ -32,7 +32,7 @@ export default tseslint.config(
   },
   // Standalone Node examples also run outside the TypeScript workspace.
   {
-    files: ["examples/**/*.mjs"],
+    files: ["examples/**/*.mjs", "scripts/**/*.mjs", "tests/**/*.mjs"],
     extends: [tseslint.configs.disableTypeChecked],
     languageOptions: { globals: globals.node },
   },
