@@ -24,7 +24,17 @@ const HKDF_SALT = createHash("sha256")
   .update("enterprise-blockchain:quantum-safe-payment-v1:salt")
   .digest();
 import { MlDsaSigner } from "../../modules/mpc/src/dsa";
-import { MPCEngine } from "../../modules/mpc/src/index";
+import {
+  CommitteeLedger,
+  type Approval,
+  type Officer,
+  type PaymentOrder,
+} from "../../modules/mpc/src/index";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 // ---------------------------------------------------------------------------
 // Settlement payload
@@ -42,6 +52,34 @@ interface SettlementInstruction {
   correspondentChain: string[];
   channel: string;
   timestamp: string;
+  beneficiaryAccount: string;
+  nonce: string;
+  expiresAt: number;
+}
+
+// Versioned canonical bytes used for the bank signature and the committee proposal.
+function encodeInstruction(i: SettlementInstruction): Buffer {
+  return Buffer.from(
+    JSON.stringify([
+      "bank-instruction/v1",
+      i.instructionId,
+      i.originatingBank.name,
+      i.originatingBank.bic,
+      i.receivingBank.name,
+      i.receivingBank.bic,
+      i.beneficiaryAccount,
+      i.currencyPair,
+      i.notionalEur,
+      i.fxRate,
+      i.settlementDate,
+      i.swiftRef,
+      i.correspondentChain,
+      i.channel,
+      i.timestamp,
+      i.nonce,
+      i.expiresAt,
+    ]),
+  );
 }
 
 const INSTRUCTION_ID = "MGB-NPY-2026-03-20-QSAF-001";
@@ -63,6 +101,9 @@ const INSTRUCTION: SettlementInstruction = {
   ],
   channel: "ml-dsa-65 + hybrid-x25519-ml-kem-768",
   timestamp: new Date().toISOString(),
+  beneficiaryAccount: "NOVA-EUR-CLEARING-001",
+  nonce: randomBytes(16).toString("hex"),
+  expiresAt: Date.now() + 300000,
 };
 
 // ---------------------------------------------------------------------------
@@ -114,8 +155,6 @@ function tryDecrypt(
 // ---------------------------------------------------------------------------
 
 const dsaSigner = new MlDsaSigner();
-const mpcEngine = new MPCEngine();
-const section = (title: string) => console.log(`\n── ${title}`);
 
 // The ceremony operator holds the registrar key. Each participant gets one provider.
 const registrar = dsaSigner.generateKeyPair("ml-dsa-65");
@@ -147,7 +186,7 @@ function publish(key: BankKey, revision: number, revoked = false) {
 const previous = sender.generate("instruction-signing");
 publish(previous, 1);
 publish(previous, 2, true);
-const instructionBytes = Buffer.from(JSON.stringify(INSTRUCTION));
+const instructionBytes = encodeInstruction(INSTRUCTION);
 assert.throws(
   () => sender.sign("instruction-signing", previous.handle, instructionBytes),
   /unavailable/,
@@ -213,7 +252,7 @@ assert.equal(
 assert.equal(received.instruction.receivingBank.bic, receiver.subject);
 assert(
   dsaSigner.verify(
-    Buffer.from(JSON.stringify(received.instruction)),
+    encodeInstruction(received.instruction),
     Buffer.from(received.signature, "base64"),
     Buffer.from(registeredSender.publicKey, "base64"),
     "ml-dsa-65",
@@ -224,57 +263,69 @@ console.log(
   "Receiver decrypted the envelope and verified the instruction under the rotated ML-DSA-65 key",
 );
 
-section("Phase 4 — Settlement committee: 3-of-3 MPC authorization");
-
-const OFFICERS = [
-  { id: "officer-settlement-head", name: "Officer A (Settlement Head)" },
-  { id: "officer-risk", name: "Officer B (Risk Officer)" },
-  { id: "officer-compliance", name: "Officer C (Compliance Lead)" },
-];
-
-OFFICERS.forEach((o) =>
-  mpcEngine.registerParty({
-    id: o.id,
-    name: o.name,
-    endpoint: `https://lgsc.internal/${o.id}`,
-  }),
-);
-
-// Authorization code: integer encoding of notional in JPY (truncated for demo)
-const authorizationCode =
-  Math.round(INSTRUCTION.notionalEur * INSTRUCTION.fxRate) % 2 ** 30;
-console.log(
-  `   authorization code (notional × rate mod 2³⁰): ${authorizationCode}`,
-);
-
-const shares = mpcEngine.splitSecret(
-  authorizationCode,
-  OFFICERS.map((o) => o.id),
-);
-
-shares.forEach((s, i) => {
-  console.log(`   [${OFFICERS[i]!.name}] share ${s.shareIndex + 1}/3`);
-});
-console.log();
-
-const computationId = `qsaf-settlement-${INSTRUCTION_ID}`;
-shares.forEach((s) => mpcEngine.submitShare(computationId, s));
-
-const computationResult = mpcEngine.compute(computationId, "sum");
-const reconstituted =
-  computationResult.op === "sum" ? computationResult.aggregate : null;
-
-const authorized = reconstituted === authorizationCode;
-
-console.log(
-  `   reconstructed=${reconstituted}  original=${authorizationCode}  match=${authorized} ${authorized ? "✓" : "✗"}\n`,
-);
-
-if (authorized) {
-  console.log("   ✓ Settlement authorized — 3/3 threshold met\n");
-} else {
-  console.error("   ✗ Authorization failed — threshold not met");
-  process.exit(1);
+// Local harness: each officer CLI owns a distinct private credential. Only its public output reaches the ledger.
+const work = mkdtempSync(join(tmpdir(), "payment-officers-"));
+const cli = fileURLToPath(new URL("./officer.ts", import.meta.url));
+const officer = (op: string, id: string, order?: PaymentOrder): string =>
+  execFileSync(
+    process.execPath,
+    ["--import", "tsx", cli, op, id, join(work, id)],
+    {
+      input: order ? JSON.stringify(order) : "",
+      encoding: "utf8",
+      stdio: ["pipe", "pipe", "inherit"],
+    },
+  );
+try {
+  const roster = ["head", "risk", "compliance"].map(
+    (id) => JSON.parse(officer("issue", id)) as Officer,
+  );
+  const order: PaymentOrder = {
+    instructionHash: createHash("sha256")
+      .update(encodeInstruction(received.instruction))
+      .digest("hex"),
+    source: received.instruction.originatingBank.bic,
+    beneficiary: received.instruction.beneficiaryAccount,
+    currency: "EUR",
+    cents: received.instruction.notionalEur * 100,
+    nonce: received.instruction.nonce,
+    expiresAt: received.instruction.expiresAt,
+  };
+  const ledger = new CommitteeLedger(join(work, "ledger.sqlite"), roster);
+  try {
+    ledger.openAccount(order.source, order.cents);
+    ledger.openAccount(order.beneficiary, 0);
+    const approvals = roster.map(
+      (o) => JSON.parse(officer("approve", o.id, order)) as Approval,
+    );
+    assert.throws(
+      () => ledger.settle(order, approvals.slice(0, 2)),
+      /Three approvals/,
+    );
+    const other = { ...order, beneficiary: "OTHER-BENEFICIARY" };
+    const mismatched = JSON.parse(
+      officer("approve", roster[2]!.id, other),
+    ) as Approval;
+    assert.throws(
+      () => ledger.settle(order, [...approvals.slice(0, 2), mismatched]),
+      /approval refused/,
+    );
+    assert.equal(ledger.balance(order.beneficiary), 0);
+    assert.equal(ledger.balance(order.source), order.cents);
+    console.log(
+      "Committee ledger refused two approvals and a mismatched beneficiary; balances unchanged",
+    );
+    const receipt = ledger.settle(order, approvals);
+    assert.equal(ledger.settle(order, approvals), receipt);
+    assert.equal(ledger.balance(order.beneficiary), order.cents);
+    assert.equal(ledger.balance(order.source), 0);
+    console.log(
+      "Three enrolled officers approved. One posting, identical retry receipt:",
+      receipt,
+    );
+  } finally {
+    ledger.close();
+  }
+} finally {
+  rmSync(work, { force: true, recursive: true });
 }
-
-//
