@@ -7,6 +7,7 @@ import type {
 } from "@hyperledger/fabric-gateway";
 
 export interface FabricGatewayProfile {
+  paymentProfile?: "commercial" | "cnsa-2.0";
   mspId: string;
   channelName: string;
   chaincodeName: string;

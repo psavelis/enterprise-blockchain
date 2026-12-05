@@ -1,4 +1,8 @@
 import {
+  ledgerPaymentProfile,
+  requireLedgerTransport,
+} from "../../shared/src/payment-transport";
+import {
   Contract,
   Interface,
   JsonRpcProvider,
@@ -64,6 +68,7 @@ const consortiumInterface = new Interface(
 export class BesuProfileFactory implements IBesuProfileFactory {
   createProfileFromEnv(env: NodeJS.ProcessEnv = process.env): BesuRpcProfile {
     const profile: BesuRpcProfile = {
+      ...ledgerPaymentProfile(env.PAYMENT_PROFILE),
       rpcUrl: getRequiredEnv("BESU_RPC_URL", env),
       chainId: getNumberEnv("BESU_CHAIN_ID", 1337, env),
       contractAddress: getRequiredEnv("BESU_CONTRACT_ADDRESS", env),
@@ -95,6 +100,11 @@ export class BesuProfileFactory implements IBesuProfileFactory {
 
 export class BesuProviderFactory implements IBesuProviderFactory {
   createProvider(profile: BesuRpcProfile): JsonRpcProvider {
+    requireLedgerTransport(
+      profile.paymentProfile,
+      "Besu",
+      "ethers JsonRpcProvider and the Besu JSON-RPC TLS terminator",
+    );
     return new JsonRpcProvider(profile.rpcUrl, profile.chainId);
   }
 
@@ -110,6 +120,11 @@ export class BesuProviderFactory implements IBesuProviderFactory {
   }
 
   createContract(profile: BesuRpcProfile, runner?: ContractRunner): Contract {
+    requireLedgerTransport(
+      profile.paymentProfile,
+      "Besu",
+      "ethers JsonRpcProvider and the Besu JSON-RPC TLS terminator",
+    );
     const resolvedRunner = runner ?? this.createProvider(profile);
     return new Contract(
       profile.contractAddress,
