@@ -252,7 +252,7 @@ Examples: `mpc-sealed-bid-auction`, `mpc-joint-risk-analysis`
 - Any k shares reconstruct; k-1 reveal nothing
 - Used for key custody and quorum authorization
 
-Example: `quantum-resistant-key-sharing` — 3-of-5 threshold + hash-ladder anchoring
+Example: `quantum-resistant-key-sharing` — 3-of-5 signing key recovery and signed document provenance
 
 ---
 
