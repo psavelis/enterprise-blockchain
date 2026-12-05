@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { execFile, execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer as createHttpServer } from "node:http";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -56,23 +58,44 @@ const openssl = (...args) =>
   });
 const write = (name, data) => writeFileSync(join(directory, name), data);
 
+function keyIdentifier(name) {
+  openssl(
+    "pkey",
+    "-in",
+    name + ".key",
+    "-pubout",
+    "-outform",
+    "DER",
+    "-out",
+    name + ".spki",
+  );
+  return createHash("sha384")
+    .update(readFileSync(join(directory, name + ".spki")))
+    .digest("hex")
+    .match(/../g)
+    .join(":");
+}
+
 function createCa(name) {
+  write(name + "-req.cnf", "[req]\ndistinguished_name=dn\n[dn]\n");
+  openssl("genpkey", "-algorithm", "ML-DSA-87", "-out", name + ".key");
   openssl(
     "req",
     "-x509",
-    "-newkey",
-    "ML-DSA-87",
-    "-noenc",
+    "-config",
+    name + "-req.cnf",
+    "-key",
+    name + ".key",
     "-days",
     "2",
     "-subj",
     "/CN=" + name + " transport test root",
     "-addext",
-    "basicConstraints=critical,CA:TRUE,pathlen:0",
+    "basicConstraints=critical,CA:TRUE",
+    "-addext",
+    "subjectKeyIdentifier=" + keyIdentifier(name),
     "-addext",
     "keyUsage=critical,keyCertSign,cRLSign",
-    "-keyout",
-    name + ".key",
     "-out",
     name + ".pem",
   );
@@ -95,9 +118,12 @@ function createCa(name) {
       "default_crl_days=1",
       "default_md=default",
       "policy=subject",
+      "crl_extensions=crl_extensions",
       "unique_subject=no",
       "[subject]",
       "commonName=supplied",
+      "[crl_extensions]",
+      "authorityKeyIdentifier=keyid:always",
       "",
     ].join("\n"),
   );
@@ -127,6 +153,15 @@ function issue(
   write(
     leaf + ".ext",
     "basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\n" +
+      "authorityKeyIdentifier=keyid:always\n" +
+      "subjectKeyIdentifier=" +
+      keyIdentifier(leaf) +
+      "\n" +
+      "crlDistributionPoints=URI:http://127.0.0.1:" +
+      statusPort +
+      "/" +
+      ca +
+      ".crl\n" +
       "extendedKeyUsage=" +
       purpose +
       "\nsubjectAltName=DNS:" +
@@ -151,6 +186,22 @@ function issue(
   );
 }
 
+let statusPort;
+let statusRequests = 0;
+const status = createHttpServer((request, response) => {
+  if (
+    request.method !== "GET" ||
+    !["/root.crl", "/replacement.crl"].includes(request.url)
+  ) {
+    response.writeHead(404).end();
+    return;
+  }
+  statusRequests++;
+  response
+    .writeHead(200, { "content-type": "application/pkix-crl" })
+    .end(readFileSync(join(directory, request.url.slice(1) + ".der")));
+});
+
 function crl(ca) {
   openssl(
     "ca",
@@ -160,6 +211,19 @@ function crl(ca) {
     "-gencrl",
     "-out",
     ca + ".crl",
+  );
+  assert.match(
+    openssl("crl", "-in", ca + ".crl", "-noout", "-text"),
+    /Signature Algorithm:\s*ML-DSA-87/i,
+  );
+  openssl(
+    "crl",
+    "-in",
+    ca + ".crl",
+    "-outform",
+    "DER",
+    "-out",
+    ca + ".crl.der",
   );
 }
 
@@ -199,6 +263,19 @@ async function connect({
   client = "sender",
   offered = group,
 } = {}) {
+  for (const endpoint of ["server", "client"]) {
+    const response = await fetch(
+      "http://127.0.0.1:" + statusPort + "/" + authority + ".crl",
+      {
+        signal: AbortSignal.timeout(2500),
+      },
+    );
+    if (!response.ok) throw new Error("Certificate status unavailable");
+    write(
+      endpoint + "-downloaded.crl",
+      Buffer.from(await response.arrayBuffer()),
+    );
+  }
   const port = await availablePort();
   const service = spawn(
     tool,
@@ -218,7 +295,10 @@ async function connect({
       "-verifyCAfile",
       authority + ".pem",
       "-CRL",
-      authority + ".crl",
+      "server-downloaded.crl",
+      "-CRLform",
+      "DER",
+      "-x509_strict",
       "-crl_check",
       "-www",
       "-no_ticket",
@@ -273,7 +353,10 @@ async function connect({
           "-verifyCAfile",
           authority + ".pem",
           "-CRL",
-          authority + ".crl",
+          "client-downloaded.crl",
+          "-CRLform",
+          "DER",
+          "-x509_strict",
           "-crl_check",
           "-cert",
           client + ".pem",
@@ -320,6 +403,9 @@ function refused(result, reason) {
 }
 
 try {
+  status.listen(0, "127.0.0.1");
+  await once(status, "listening");
+  statusPort = status.address().port;
   createCa("root");
   createCa("replacement");
   issue("root", "receiver", receiver, "serverAuth");
@@ -332,7 +418,16 @@ try {
   issue("replacement", "replacement-receiver", receiver, "serverAuth");
   crl("root");
   crl("replacement");
+  openssl(
+    "verify",
+    "-CAfile",
+    "root.pem",
+    "-x509_strict",
+    "-check_ss_sig",
+    "receiver.pem",
+  );
   admitted(await connect());
+  assert.ok(statusRequests >= 2, "Both peers must download certificate status");
   admitted(await connect({ client: "rotated" }));
   refused(
     await connect({ offered: "MLKEM768" }),
@@ -385,5 +480,6 @@ try {
     "Refused weaker group, classical credential, wrong peer identity and untrusted issuer.",
   );
 } finally {
+  if (status.listening) await new Promise((resolve) => status.close(resolve));
   rmSync(directory, { recursive: true, force: true });
 }
