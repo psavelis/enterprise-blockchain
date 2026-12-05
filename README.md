@@ -112,34 +112,7 @@ Three examples demonstrate NIST-standardized post-quantum algorithms (FIPS 203/2
 
 ## STARK Settlement Layer
 
-The `stark-cross-border-settlement` example demonstrates a complete settlement layer built on recursive STARK proofs using StarkWare's Stone prover.
-
-**Key features:**
-
-- **3-tier proof aggregation**: Base proofs (per-transaction) → Tier-1 proofs (128 batch) → Tier-2 block proofs (8,192 transactions)
-- **Stone prover integration**: Production-grade STARK proof generation via Docker gRPC service
-- **Cairo circuits**: State transition, Tier-1 aggregator, and Tier-2 block circuits in Cairo
-- **ML-DSA-65 signatures**: All transactions signed with NIST FIPS 204 post-quantum signatures
-- **Multi-rail settlement**: Parallel settlement across Solana (VersionedTransaction), Bitcoin (PSBT), and fiat (ISO 20022 pain.001)
-- **Hexagonal architecture**: Clean separation between domain logic, application services, and infrastructure adapters
-
-**Proof adapters:**
-
-| Adapter                  | Use Case                          | Docker Required |
-| ------------------------ | --------------------------------- | --------------- |
-| StoneProofAdapter        | Production STARK proofs           | Yes (8GB+ RAM)  |
-| StarknetProofAdapter     | Pedersen hashing with starknet.js | No              |
-| FlexibleMockStarkAdapter | Fast demos and unit tests         | No              |
-
-**Running with Stone prover:**
-
-```bash
-# Start the Stone prover service
-docker compose up stone-prover -d
-
-# Run example with real STARK proofs
-npm run example:stark-settlement -- --real-prover
-```
+The cross-border example exercises the three-tier pipeline with an explicitly labeled mock prover. With a local Stone v6 verifier, run `npm run example:stark-settlement -- --real-prover` to verify an enrolled debit against its program, public inputs and transfer before simulated fiat settlement. Recursive production proving requires an external integration. [Setup and reproducible proof](examples/stone-verification/README.md).
 
 ## Live Demo
 
@@ -198,7 +171,7 @@ npm run dev
 
 Open [http://localhost:3000](http://localhost:3000) to explore the interactive settlement flow.
 
-For production-grade STARK proofs with the Stone prover, see [demo/README.md](demo/README.md) for Docker setup and full infrastructure mode.
+For local proof verification in the web demo, use the [enrolled Stone fixture](examples/stone-verification/README.md).
 
 ## Quick Start
 

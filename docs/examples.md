@@ -108,3 +108,7 @@ npm run example:corda-rest
 ```
 
 Full command list in [package.json](../package.json).
+
+### Verify a Stone debit proof
+
+Run `npm run example:stark-settlement -- --real-prover` to verify a genuine local proof before simulated fiat posting. [Prerequisites, trust profile and fixture](../examples/stone-verification/README.md).

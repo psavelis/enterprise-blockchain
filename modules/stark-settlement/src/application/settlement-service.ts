@@ -34,6 +34,7 @@ import type { SettlementContext } from "../index";
 export type SettlementRailResult =
   | {
       success: true;
+      proofMode: "stone" | "mock" | "custom";
       assetType: AssetType;
       result:
         | SolanaSettlementResult
@@ -137,13 +138,22 @@ export class SettlementService {
    * Settle a single outbox entry.
    */
   async settleEntry(
-    entry: OutboxEntry,
-    blockProof: Tier2BlockProof,
+    submittedEntry: OutboxEntry,
+    submittedBlock: Tier2BlockProof,
   ): Promise<SettlementRailResult> {
+    // Retain the exact operation across asynchronous verification and rail dispatch.
+    const entry = structuredClone(submittedEntry);
+    const blockProof = structuredClone(submittedBlock);
     // Mark as processing
     await this.ctx.outboxStore.markProcessing(entry.entryId);
 
     try {
+      if (
+        entry.blockProofId !== blockProof.blockProofId ||
+        !(await this.ctx.starkProver.verifyBlockProof(blockProof, entry))
+      ) {
+        throw new Error("Settlement proof rejected or verifier unavailable");
+      }
       const result = await this.executeSettlement(entry, blockProof);
 
       // Mark as settled
@@ -179,7 +189,12 @@ export class SettlementService {
         result,
       });
 
-      return { success: true, assetType: entry.assetType, result };
+      return {
+        success: true,
+        proofMode: this.ctx.starkProver.proofMode ?? "custom",
+        assetType: entry.assetType,
+        result,
+      };
     } catch (error) {
       const errorMessage =
         error instanceof Error ? error.message : String(error);
