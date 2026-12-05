@@ -37,6 +37,12 @@ try {
     stagedDigest,
     join(retained ?? scratch, "deployment"),
   );
+  // PR acceptance can rehearse a previously published source version. Only the
+  // final simulated publication uses an empty offline cache in that fixture.
+  if (process.env.SDK_TEST_OFFLINE_PROMOTION === "1") {
+    process.env.npm_config_offline = "true";
+    process.env.npm_config_cache = join(scratch, "simulated-registry-cache");
+  }
   stageOrPromote("dry-run", directory, policy, stagedDigest);
   if (retained)
     console.log(

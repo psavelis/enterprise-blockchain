@@ -47,4 +47,6 @@ The release-bound CLI is derived from the Git objects named by the signed manife
 
 ## Run the hosted path
 
+Pull-request acceptance rehearses the final npm publication in an empty offline cache, allowing a previously published revision to be retested. Protected release dry runs use the public registry and require an available package version.
+
 Dispatch **Publish Library** on the reviewed ref with **Dry run** enabled. Its build, sign, stage and promote jobs transfer one immutable candidate between runners. Staging pins direct dependencies to the reviewed source lock and checks every installed registry dependency's version and integrity. It installs a private copy of the verified bytes with lifecycle scripts disabled. A failed payment or vector check withholds the staging digest. Promotion downloads the signed artifact again, checks its own policy and staged digest, and invokes npm with the verified tarball. A version tag matching `v*.*.*`, or a manual dispatch with dry run disabled, selects actual publication. Merging into the default branch does not trigger this workflow.
