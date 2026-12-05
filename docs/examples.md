@@ -52,6 +52,8 @@ NIST FIPS 203/204 compliant implementations demonstrating quantum-resistant patt
 | ------------------------------- | ----------------------------------------------------------------------------------------------- |
 | `stark-cross-border-settlement` | Recursive STARK proofs with ML-DSA-65 signatures, multi-rail settlement (Solana, Bitcoin, fiat) |
 
+The [payment TLS demo](../examples/hybrid-kem-settlement/README.md#local-authenticated-transport) exercises peer authentication, credential rotation and the negotiated hybrid group.
+
 ## Integration Sketches
 
 | Example                             | SDK                                             |
@@ -95,6 +97,7 @@ npm run example:hsm-envelope-encryption
 # Post-quantum cryptography
 npm run example:kyber-kem
 npm run example:hybrid-kem
+npm run example:payment-tls
 npm run example:quantum-safe-payment
 npm run example:quantum-safe-merkle-root-payment
 
