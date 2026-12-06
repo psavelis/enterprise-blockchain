@@ -15,11 +15,13 @@ TypeScript repository for enterprise blockchain case studies, protocol mappings,
 
 ## npm Package
 
-The production-grade modules are published as **`@psavelis/enterprise-blockchain`**:
+The TypeScript SDK is published as **`@psavelis/enterprise-blockchain`**:
 
 ```bash
 npm install @psavelis/enterprise-blockchain
 ```
+
+For the strict payment profile, use a release verified from an approved revision. Review the [SDK readiness and migration guide](docs/security/sdk-production-readiness.md) and [signed release instructions](docs/security/sdk-release-staging.md) before enabling external settlement.
 
 **Quick usage:**
 
@@ -53,8 +55,8 @@ hsm.initialize({ slotId: "slot-1", label: "my-hsm" });
 | ------------------- | --------------------------------------------------------- |
 | `/mpc`              | MPC engine, ML-KEM-768, ML-DSA-65, Hybrid KEM, Shamir SSS |
 | `/hsm`              | PKCS#11 HSM simulator, envelope encryption                |
-| `/p2mr`             | Pay-to-Merkle-Root quantum-safe Bitcoin outputs           |
-| `/stark-settlement` | 3-tier STARK aggregation, multi-rail settlement           |
+| `/p2mr`             | Pay-to-Merkle-Root policy examples                        |
+| `/stark-settlement` | STARK aggregation and simulated rail adapters             |
 | `/protocols`        | Fabric, Besu, Corda adapter interfaces                    |
 | `/integrations`     | SDK clients with circuit breakers                         |
 | `/shared/telemetry` | OpenTelemetry tracing and metrics                         |
