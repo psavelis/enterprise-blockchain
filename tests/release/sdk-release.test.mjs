@@ -15,6 +15,7 @@ import {
   anchor,
   packageName,
   packageVersion,
+  promoteLatest,
   revision,
   signArtifact,
   stageOrPromote,
@@ -117,6 +118,7 @@ test("release verification uses independent trust and the exact staged bytes", a
   const registryRoot = "https://registry.npmjs.org/";
   const metadataUrl =
     registryRoot + encodeURIComponent(packageName) + "/" + version;
+  const distTagsUrl = registryRoot + encodeURIComponent(packageName);
   const tarball =
     registryRoot + packageName + "/-/" + filename.replace("psavelis-", "");
   const metadata = {
@@ -130,9 +132,11 @@ test("release verification uses independent trust and the exact staged bytes", a
   };
   let registryBytes = active.bytes;
   let registryStatus = 200;
+  let latest = "1.2.0";
   const fetchMock = t.mock.method(globalThis, "fetch", async (url, options) => {
     assert.equal(options.redirect, "error");
     assert.equal(options.cache, "no-store");
+    if (url === distTagsUrl) return Response.json({ "dist-tags": { latest } });
     if (url === metadataUrl)
       return Response.json(metadata, { status: registryStatus });
     assert.equal(url, tarball);
@@ -166,6 +170,49 @@ test("release verification uses independent trust and the exact staged bytes", a
   assert.equal(fetchMock.mock.callCount() - callsBeforeUnexpectedLocation, 1);
   registryStatus = 404;
   await assert.rejects(checkRegistry(), /HTTP 404/);
+
+  registryStatus = 200;
+  metadata.dist.tarball = tarball;
+  metadata.dist.integrity =
+    "sha512-" + createHash("sha512").update(active.bytes).digest("base64");
+  const staged = active.manifest.sha384;
+  const tagWrites = [];
+  const setLatest = (version) => {
+    tagWrites.push(version);
+    latest = version;
+  };
+  await assert.rejects(
+    promoteLatest(first, policy, staged, undefined, setLatest),
+    /Pin the currently approved latest/,
+  );
+  await assert.rejects(
+    promoteLatest(first, policy, staged, "1.1.0", setLatest),
+    /tag changed since release approval/,
+  );
+  registryBytes = Buffer.from(active.bytes);
+  registryBytes[0] ^= 1;
+  await assert.rejects(
+    promoteLatest(first, policy, staged, "1.2.0", setLatest),
+    /differs from the signed manifest/,
+  );
+  assert.deepEqual(tagWrites, []);
+  registryBytes = active.bytes;
+  await assert.rejects(
+    promoteLatest(first, policy, staged, "1.2.0", () => {}),
+    /does not resolve to the verified release/,
+  );
+  const promoted = await promoteLatest(
+    first,
+    policy,
+    staged,
+    "1.2.0",
+    setLatest,
+  );
+  assert.equal(promoted.previousLatest, "1.2.0");
+  assert.equal(promoted.latest, version);
+  assert.deepEqual(tagWrites, [version]);
+  await promoteLatest(first, policy, staged, "1.2.0", setLatest);
+  assert.deepEqual(tagWrites, [version]);
 
   const archive = join(first, filename),
     tampered = Buffer.from(active.bytes);
