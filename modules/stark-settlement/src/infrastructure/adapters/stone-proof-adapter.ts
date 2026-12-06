@@ -1,3 +1,4 @@
+import { requireCommercialPaymentProcess } from "../../../../shared/src/payment-process-profile.js";
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { access, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -84,6 +85,7 @@ export class StoneProofAdapter implements StarkProofGeneratorPort {
   private readonly config: StoneProofAdapterConfig;
 
   private async checkVerifier(): Promise<StoneVerificationProfile> {
+    requireCommercialPaymentProcess("Legacy Stone proof verifier");
     const profile = this.config.profile;
     if (
       !profile ||

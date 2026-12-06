@@ -218,6 +218,7 @@ export type {
 // Service Context
 // ─────────────────────────────────────────────────────────────────────────────
 
+import { requireCommercialPaymentProcess } from "../shared/payment-process-profile.js";
 import type {
   StarkProofGeneratorPort,
   LedgerPersistencePort,
@@ -300,6 +301,7 @@ export interface CreateContextOptions {
 export function createDefaultContext(
   options: CreateContextOptions = {},
 ): SettlementContext {
+  requireCommercialPaymentProcess("Legacy STARK settlement context");
   const clock = options.clock ?? new SystemClock();
   const ledgerStore = options.ledgerStore ?? new InMemoryLedgerStore();
   const outboxStore = options.outboxStore ?? new InMemoryOutboxStore();
@@ -361,6 +363,7 @@ export interface ProductionContextOptions extends Omit<
 export function createProductionContext(
   options: ProductionContextOptions = {},
 ): SettlementContext {
+  requireCommercialPaymentProcess("Legacy STARK settlement context");
   const clock = options.clock ?? new SystemClock();
 
   // Use Stone prover by default, mock if explicitly requested
