@@ -239,6 +239,11 @@ export class BesuTransactionSender implements IBesuTransactionSender {
     signer: NonceManager,
     tx: TransactionRequest,
   ): Promise<string> {
+    requireLedgerTransport(
+      undefined,
+      "Besu",
+      "ethers JsonRpcProvider and the Besu JSON-RPC TLS terminator",
+    );
     return withSpan(tracer, "besu.sendTransaction", async (span) => {
       span.setAttribute(TelemetryAttributes.BLOCKCHAIN_PLATFORM, "besu");
       if (tx.to && typeof tx.to === "string") {

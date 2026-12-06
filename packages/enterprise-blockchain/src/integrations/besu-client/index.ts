@@ -9,11 +9,10 @@ import {
   NonceManager,
   Wallet,
   type ContractRunner,
-  type InterfaceAbi,
   type TransactionRequest,
 } from "ethers";
 
-import consortiumRegistryArtifact from "../../../../../contracts/ConsortiumOrderRegistry.json";
+import { consortiumRegistryAbi } from "./registry-abi.js";
 import type {
   PurchaseOrder,
   SharedOrderView,
@@ -57,9 +56,7 @@ export type {
   BesuHealthStatus,
 } from "./ports.js";
 
-const consortiumInterface = new Interface(
-  consortiumRegistryArtifact.abi as InterfaceAbi,
-);
+const consortiumInterface = new Interface(consortiumRegistryAbi);
 
 export class BesuProfileFactory implements IBesuProfileFactory {
   createProfileFromEnv(env: NodeJS.ProcessEnv = process.env): BesuRpcProfile {
@@ -124,7 +121,7 @@ export class BesuProviderFactory implements IBesuProviderFactory {
     const resolvedRunner = runner ?? this.createProvider(profile);
     return new Contract(
       profile.contractAddress,
-      consortiumRegistryArtifact.abi as InterfaceAbi,
+      consortiumRegistryAbi,
       resolvedRunner,
     );
   }
@@ -235,6 +232,11 @@ export class BesuTransactionSender implements IBesuTransactionSender {
     signer: NonceManager,
     tx: TransactionRequest,
   ): Promise<string> {
+    requireLedgerTransport(
+      undefined,
+      "Besu",
+      "ethers JsonRpcProvider and the Besu JSON-RPC TLS terminator",
+    );
     return withSpan(tracer, "besu.sendTransaction", async (span) => {
       span.setAttribute(TelemetryAttributes.BLOCKCHAIN_PLATFORM, "besu");
       if (tx.to && typeof tx.to === "string") {
