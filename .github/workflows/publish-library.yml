@@ -11,6 +11,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: enterprise-blockchain-sdk-release
+  cancel-in-progress: false
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -102,7 +106,7 @@ jobs:
           SDK_STAGED_SHA384: ${{ steps.install.outputs.sha384 }}
         run: node scripts/sdk-release.mjs install "$RUNNER_TEMP/sdk" "$RUNNER_TEMP/verified-staging"
 
-  promote:
+  publish-candidate:
     needs: stage
     runs-on: ubuntu-latest
     environment: sdk-promotion
@@ -124,17 +128,17 @@ jobs:
           SDK_RELEASE_POLICY: ${{ vars.SDK_RELEASE_POLICY }}
           SDK_STAGED_SHA384: ${{ needs.stage.outputs.sha384 }}
         run: node scripts/sdk-release.mjs dry-run "$RUNNER_TEMP/sdk"
-      - name: Reverify staging digest and publish the staged tarball
+      - name: Publish the verified tarball under the release-candidate tag
         if: ${{ !inputs.dry_run }}
         env:
           SDK_RELEASE_POLICY: ${{ vars.SDK_RELEASE_POLICY }}
           SDK_STAGED_SHA384: ${{ needs.stage.outputs.sha384 }}
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-        run: node scripts/sdk-release.mjs promote "$RUNNER_TEMP/sdk"
+        run: node scripts/sdk-release.mjs publish-candidate "$RUNNER_TEMP/sdk"
 
   verify-registry:
     if: ${{ !inputs.dry_run }}
-    needs: [stage, promote]
+    needs: [stage, publish-candidate]
     runs-on: ubuntu-latest
     environment: sdk-staging
     steps:
@@ -159,4 +163,36 @@ jobs:
         with:
           name: sdk-registry-verification
           path: ${{ runner.temp }}/sdk-registry-verification.json
+          if-no-files-found: error
+
+  promote:
+    if: ${{ !inputs.dry_run }}
+    needs: [stage, verify-registry]
+    runs-on: ubuntu-latest
+    environment: sdk-promotion
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24.18.0"
+          registry-url: https://registry.npmjs.org
+      - uses: actions/download-artifact@v4
+        with:
+          name: sdk-signed
+          path: ${{ runner.temp }}/sdk
+      - name: Reverify the public tarball and advance npm latest
+        env:
+          SDK_RELEASE_POLICY: ${{ vars.SDK_RELEASE_POLICY }}
+          SDK_STAGED_SHA384: ${{ needs.stage.outputs.sha384 }}
+          SDK_EXPECTED_LATEST: ${{ vars.SDK_EXPECTED_LATEST }}
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          node scripts/sdk-release.mjs promote "$RUNNER_TEMP/sdk" > "$RUNNER_TEMP/sdk-promotion.json"
+          cat "$RUNNER_TEMP/sdk-promotion.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sdk-promotion
+          path: ${{ runner.temp }}/sdk-promotion.json
           if-no-files-found: error

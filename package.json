@@ -13,7 +13,7 @@
   "scripts": {
     "build:lib": "npm run build -w @psavelis/enterprise-blockchain",
     "clean:lib": "npm run clean -w @psavelis/enterprise-blockchain",
-    "publish:lib": "node scripts/sdk-release.mjs promote",
+    "publish:lib": "node scripts/sdk-release.mjs publish-candidate",
     "format": "prettier . --write --ignore-unknown",
     "format:check": "prettier . --check --ignore-unknown",
     "lint": "eslint modules examples packages scripts tests --max-warnings=0",
