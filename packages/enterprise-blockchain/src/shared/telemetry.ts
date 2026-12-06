@@ -23,6 +23,8 @@
 import {
   trace,
   metrics,
+  ProxyTracer,
+  createNoopMeter,
   context,
   propagation,
   SpanStatusCode,
@@ -33,6 +35,14 @@ import {
   type Context,
 } from "@opentelemetry/api";
 import { ATTR_SERVICE_NAME } from "@opentelemetry/semantic-conventions";
+import { isStrictPaymentProcess } from "./payment-process-profile.js";
+
+// Keep strict instrumentation independent of any process-wide telemetry provider.
+const isolatedTracer = new ProxyTracer(
+  { getDelegateTracer: () => undefined },
+  "strict-payment",
+);
+const isolatedMeter = createNoopMeter();
 
 // Re-export types for consumers
 export type { Tracer, Meter, Span, SpanOptions, Context };
@@ -49,7 +59,10 @@ export const SERVICE_NAME =
  * Whether telemetry export is enabled (OTEL_EXPORTER_OTLP_ENDPOINT is set).
  */
 export function isTelemetryEnabled(): boolean {
-  return Boolean(process.env.OTEL_EXPORTER_OTLP_ENDPOINT);
+  return (
+    Boolean(process.env.OTEL_EXPORTER_OTLP_ENDPOINT) &&
+    !isStrictPaymentProcess()
+  );
 }
 
 /**
@@ -59,7 +72,9 @@ export function isTelemetryEnabled(): boolean {
  * @param version - Optional version string for the instrumentation
  */
 export function createTracer(name: string, version?: string): Tracer {
-  return trace.getTracer(name, version);
+  return isStrictPaymentProcess()
+    ? isolatedTracer
+    : trace.getTracer(name, version);
 }
 
 /**
@@ -69,7 +84,9 @@ export function createTracer(name: string, version?: string): Tracer {
  * @param version - Optional version string for the instrumentation
  */
 export function createMeter(name: string, version?: string): Meter {
-  return metrics.getMeter(name, version);
+  return isStrictPaymentProcess()
+    ? isolatedMeter
+    : metrics.getMeter(name, version);
 }
 
 /**
@@ -116,7 +133,8 @@ export async function withSpan<T>(
   fn: (span: Span) => Promise<T>,
   options?: SpanOptions,
 ): Promise<T> {
-  return tracer.startActiveSpan(name, options ?? {}, async (span) => {
+  const activeTracer = isStrictPaymentProcess() ? isolatedTracer : tracer;
+  return activeTracer.startActiveSpan(name, options ?? {}, async (span) => {
     try {
       const result = await fn(span);
       span.setStatus({ code: SpanStatusCode.OK });
@@ -150,7 +168,8 @@ export function withSpanSync<T>(
   fn: (span: Span) => T,
   options?: SpanOptions,
 ): T {
-  const span = tracer.startSpan(name, options);
+  const activeTracer = isStrictPaymentProcess() ? isolatedTracer : tracer;
+  const span = activeTracer.startSpan(name, options);
   try {
     const result = fn(span);
     span.setStatus({ code: SpanStatusCode.OK });

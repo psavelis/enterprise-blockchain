@@ -21,6 +21,7 @@
  * Ref: https://opentelemetry.io/docs/languages/js/getting-started/nodejs/
  */
 
+import { requireCommercialPaymentProcess } from "./payment-process-profile.js";
 import { NodeSDK } from "@opentelemetry/sdk-node";
 import { OTLPTraceExporter } from "@opentelemetry/exporter-trace-otlp-http";
 import { OTLPMetricExporter } from "@opentelemetry/exporter-metrics-otlp-http";
@@ -56,6 +57,7 @@ const log = {
 let sdk: NodeSDK | null = null;
 
 if (endpoint) {
+  requireCommercialPaymentProcess("OpenTelemetry export");
   const resource = resourceFromAttributes({
     [ATTR_SERVICE_NAME]: serviceName,
   });
