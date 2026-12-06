@@ -14,6 +14,8 @@ const {
   receiveStagingEnvelope,
   signStagingApproval,
   StagingStore,
+  createStagingBackup,
+  restoreStagingBackup,
   verifyStagingReceipt,
 } = (await import(sdkName)) as typeof import("../../modules/mpc/src/index.js");
 import type { StrictPaymentHop } from "../../packages/enterprise-blockchain/src/integrations/shared/payment-transport.js";
@@ -31,6 +33,7 @@ interface StagingConfig {
   outbound: StrictPaymentHop;
   database: string;
   registrarPublicKeyFile: string;
+  recoveryBackupSha384?: string;
   subject: string;
   custodySocket: string;
   custodyServiceUid?: number;
@@ -50,10 +53,27 @@ export async function runStagingPayment(args: string[]) {
   if (role === "ingress") {
     return startStrictPaymentIngress(config.inbound, config.outbound);
   }
-  const store = new StagingStore(
-    config.database,
-    readFileSync(config.registrarPublicKeyFile),
-  );
+  const registrarPublicKey = readFileSync(config.registrarPublicKeyFile);
+  if (role === "backup") {
+    const sha384 = await createStagingBackup(
+      config.database,
+      inputFile!,
+      registrarPublicKey,
+    );
+    console.log(JSON.stringify({ sha384 }));
+    return;
+  }
+  if (role === "restore") {
+    const sha384 = await restoreStagingBackup(
+      inputFile!,
+      config.database,
+      registrarPublicKey,
+      config.recoveryBackupSha384 ?? "",
+    );
+    console.log(JSON.stringify({ sha384 }));
+    return;
+  }
+  const store = new StagingStore(config.database, registrarPublicKey);
   let listening = false;
   try {
     if (role === "enroll") {

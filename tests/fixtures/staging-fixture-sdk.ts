@@ -14,6 +14,8 @@ export const {
   receiveStagingEnvelope,
   signStagingApproval,
   StagingStore,
+  createStagingBackup,
+  restoreStagingBackup,
   verifyStagingReceipt,
   stagingAccountBytes,
   encodeStagingPolicy,
