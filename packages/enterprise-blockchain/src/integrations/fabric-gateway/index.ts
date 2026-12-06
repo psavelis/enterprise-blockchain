@@ -160,6 +160,11 @@ export class FabricGatewayFactory implements IFabricGatewayFactory {
   }
 
   getContract(gateway: Gateway, profile: FabricGatewayProfile): Contract {
+    requireLedgerTransport(
+      profile.paymentProfile,
+      "Fabric",
+      "@grpc/grpc-js createSsl and the Fabric peer/orderer TLS stacks",
+    );
     const network = gateway.getNetwork(profile.channelName);
     return network.getContract(profile.chaincodeName);
   }
