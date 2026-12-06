@@ -76,3 +76,11 @@ export function requireLedgerTransport(
         " must enforce MLKEM1024 mTLS and current certificate status on each hop",
     );
 }
+
+export {
+  MAX_PAYMENT_BYTES,
+  sendStrictPayment,
+  startStrictPaymentIngress,
+  startStrictPaymentReceiver,
+  type StrictPaymentHop,
+} from "./strict-payment-transport.js";

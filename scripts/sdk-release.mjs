@@ -296,7 +296,7 @@ function installSdk(directory, manifest) {
     );
   }
   // The operator entry points come from the Git objects pinned by the signed release.
-  for (const name of ["index", "staging", "staging-transport"]) {
+  for (const name of ["index", "staging"]) {
     const source = fromCommit(
       manifest.revision,
       "examples/quantum-safe-payment/" + name + ".ts",
@@ -330,7 +330,7 @@ function exerciseStage(directory, manifest) {
       "local-demo.ts",
       "officer.ts",
       "staging.ts",
-      "staging-transport.ts",
+      "staging-transport-check.mjs",
     ].map((name) => "examples/quantum-safe-payment/" + name),
   ];
   for (const path of paths) {
@@ -355,6 +355,12 @@ function exerciseStage(directory, manifest) {
     PAYMENT_TEST_TSX: import.meta.resolve("tsx"),
     PAYMENT_TEST_ENTRY: join(directory, "payment.js"),
   };
+  run(
+    process.execPath,
+    ["examples/quantum-safe-payment/staging-transport-check.mjs"],
+    fixture,
+    { env },
+  );
   for (const profile of ["commercial", "cnsa-2.0"])
     run(
       process.execPath,

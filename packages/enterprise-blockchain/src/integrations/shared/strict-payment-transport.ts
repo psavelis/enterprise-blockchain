@@ -9,7 +9,8 @@ import {
   type SecureContextOptions,
 } from "node:tls";
 
-export interface PaymentHop {
+/** Operator-provisioned trust and identity for one strict payment TLS hop. */
+export interface StrictPaymentHop {
   profile: "cnsa-2.0";
   host: string;
   port: number;
@@ -26,7 +27,7 @@ const cipher = "TLS_AES_256_GCM_SHA384";
 const deadlineMs = 15000;
 const openssl = () => process.env.PAYMENT_OPENSSL ?? "openssl";
 
-function credentials(hop: PaymentHop): SecureContextOptions {
+function credentials(hop: StrictPaymentHop): SecureContextOptions {
   if (
     hop.profile !== "cnsa-2.0" ||
     !hop.peerName ||
@@ -67,7 +68,7 @@ function credentials(hop: PaymentHop): SecureContextOptions {
 
 async function verifyPeer(
   socket: TLSSocket,
-  hop: PaymentHop,
+  hop: StrictPaymentHop,
   purpose: "sslclient" | "sslserver",
 ) {
   const peer = socket.getPeerX509Certificate();
@@ -201,8 +202,9 @@ function deadline(socket: TLSSocket) {
   });
 }
 
-export async function sendStagingPayment(
-  hop: PaymentHop,
+/** Send one framed JSON message after authenticating the enrolled strict peer. */
+export async function sendStrictPayment(
+  hop: StrictPaymentHop,
   envelope: unknown,
 ): Promise<unknown> {
   const frame = encodeFrame(envelope);
@@ -224,8 +226,9 @@ export async function sendStagingPayment(
   }
 }
 
-export async function startPaymentReceiver(
-  hop: PaymentHop,
+/** Authenticate the peer and its current status before reading a payment frame. */
+export async function startStrictPaymentReceiver(
+  hop: StrictPaymentHop,
   receive: (envelope: unknown) => Promise<unknown>,
 ) {
   const server = createServer(
@@ -239,8 +242,8 @@ export async function startPaymentReceiver(
       deadline(socket);
       void (async () => {
         try {
-          const payload = await readFrame(socket);
           await verifyPeer(socket, hop, "sslclient");
+          const payload = await readFrame(socket);
           socket.end(encodeFrame(await receive(payload)));
         } catch (error) {
           console.warn(
@@ -257,8 +260,12 @@ export async function startPaymentReceiver(
   return server;
 }
 
-export function startPaymentIngress(inbound: PaymentHop, outbound: PaymentHop) {
-  return startPaymentReceiver(inbound, (envelope) =>
-    sendStagingPayment(outbound, envelope),
+/** Authenticate each hop independently before relaying a payment frame. */
+export function startStrictPaymentIngress(
+  inbound: StrictPaymentHop,
+  outbound: StrictPaymentHop,
+) {
+  return startStrictPaymentReceiver(inbound, (envelope) =>
+    sendStrictPayment(outbound, envelope),
   );
 }
