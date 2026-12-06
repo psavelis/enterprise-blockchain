@@ -4,7 +4,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer } from "node:tls";
 import { once } from "node:events";
-import { createTestPaymentHops } from "../hybrid-kem-settlement/test-payment-hops.mjs";
+import {
+  approveTestCrl,
+  createTestPaymentHops,
+} from "../hybrid-kem-settlement/test-payment-hops.mjs";
 const sdkName = "@psavelis/enterprise-blockchain/payment-transport";
 const {
   sendStrictPayment,
@@ -107,15 +110,26 @@ try {
     "-out",
     "internal.crl",
   );
+  approveTestCrl(receiver);
   await refused("expired signed backend CRL", () =>
     sendStrictPayment(sender, payload),
   );
   writeFileSync(receiver.crlFile, status);
+  approveTestCrl(receiver);
   await refused("missing sender-side CRL", () =>
     sendStrictPayment(
       { ...sender, crlFile: join(directory, "absent") },
       payload,
     ),
+  );
+  await refused("missing sender-side CRL approval file", () =>
+    sendStrictPayment(
+      { ...sender, crlSha384File: join(directory, "absent-approval") },
+      payload,
+    ),
+  );
+  await refused("omitted CRL approval configuration", () =>
+    sendStrictPayment({ ...sender, crlSha384File: undefined }, payload),
   );
   const limited = join(directory, "base-provider.cnf");
   writeFileSync(
@@ -187,6 +201,7 @@ try {
     "-out",
     "internal.crl",
   );
+  approveTestCrl(receiver);
   await refused("revoked proxy client on established backend listener", () =>
     sendStrictPayment(sender, payload),
   );

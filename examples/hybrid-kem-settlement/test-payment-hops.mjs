@@ -1,6 +1,17 @@
-import { renameSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { testCertificateAuthority } from "./test-certificate-authority.mjs";
+
+// The loopback fixture controls both distribution and the independent approval path.
+export function approveTestCrl({ crlFile, crlSha384File }) {
+  const digest = createHash("sha384")
+    .update(readFileSync(crlFile))
+    .digest("hex");
+  const next = crlSha384File + ".next";
+  writeFileSync(next, digest + "\n", { flag: "wx", mode: 0o600 });
+  renameSync(next, crlSha384File);
+}
 
 // Generates throwaway identities solely for the loopback integration checks.
 export function createTestPaymentHops(directory) {
@@ -9,6 +20,10 @@ export function createTestPaymentHops(directory) {
     process.env.PAYMENT_OPENSSL ?? "openssl",
     () => 1,
   );
+  const approvalDirectory = join(directory, "approved-status");
+  mkdirSync(approvalDirectory, { mode: 0o700 });
+  const crlFile = (ca) => join(directory, ca + ".crl");
+  const crlSha384File = (ca) => join(approvalDirectory, ca + ".sha384");
   function makeHop(ca, local, peer) {
     return {
       profile: "cnsa-2.0",
@@ -18,7 +33,8 @@ export function createTestPaymentHops(directory) {
       certFile: join(directory, local + ".pem"),
       keyFile: join(directory, local + ".key"),
       caFile: join(directory, ca + ".pem"),
-      crlFile: join(directory, ca + ".crl"),
+      crlFile: crlFile(ca),
+      crlSha384File: crlSha384File(ca),
     };
   }
   const pairs = [
@@ -35,7 +51,8 @@ export function createTestPaymentHops(directory) {
       "-out",
       ca + ".crl.next",
     );
-    renameSync(join(directory, ca + ".crl.next"), join(directory, ca + ".crl"));
+    renameSync(join(directory, ca + ".crl.next"), crlFile(ca));
+    approveTestCrl({ crlFile: crlFile(ca), crlSha384File: crlSha384File(ca) });
   }
   function issueHops(suffix) {
     for (const [ca, client, service] of pairs) {

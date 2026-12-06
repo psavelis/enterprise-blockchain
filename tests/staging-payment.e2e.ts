@@ -201,6 +201,12 @@ test("strict payment TLS rotates both hops and rejects retired credentials witho
   let configCount = 0;
   let posted = 0;
   const events: PaymentTlsEvidence[] = [];
+  const warnings: string[] = [];
+  const warn = console.warn.bind(console);
+  t.mock.method(console, "warn", (...args: unknown[]) => {
+    warn(...args);
+    warnings.push(args.map(String).join(" "));
+  });
   const info = console.info.bind(console);
   t.mock.method(console, "info", (...args: unknown[]) => {
     info(...args);
@@ -297,8 +303,15 @@ test("strict payment TLS rotates both hops and rejects retired credentials witho
     );
     assert.equal(fx.store.balance("other-clearing"), 0);
   }
-  async function denied(label: string, sender: PaymentHop, proxy: Server) {
+  async function denied(
+    label: string,
+    sender: PaymentHop,
+    proxy: Server,
+    reason?: RegExp,
+  ) {
+    const from = warnings.length;
     await assert.rejects(submit(sender, proxy, payment("refused-" + label)));
+    if (reason) assert.match(warnings.slice(from).join("\n"), reason);
     balances();
     t.diagnostic("rollover refusal before posting: " + label);
   }
@@ -364,6 +377,8 @@ test("strict payment TLS rotates both hops and rejects retired credentials witho
     mkdirSync(current);
     mkdirSync(replacement);
     const original = await createHops(current);
+    const oldEdgeStatus = readFileSync(original.ingressInbound.crlFile);
+    const oldBackendStatus = readFileSync(original.receiver.crlFile);
     const alternate = await createHops(replacement);
     const before = await route(original);
     const existing = payment("before-rollover");
@@ -386,11 +401,12 @@ test("strict payment TLS rotates both hops and rejects retired credentials witho
     const renewed = original.renewLeaves();
     original.revokeOriginalLeaves();
     const leafRotation = await route(renewed);
-    await admitted(
+    const leafOrder = payment("after-leaf-rollover");
+    const leafReceipt = await admitted(
       "leaf",
       renewed,
       leafRotation.proxy,
-      payment("after-leaf-rollover"),
+      leafOrder,
     );
     posted++;
     balances();
@@ -422,6 +438,96 @@ test("strict payment TLS rotates both hops and rejects retired credentials witho
         await backend(original.receiver),
       ),
     );
+    await drain();
+
+    const unapproved =
+      /CRL does not match the independently approved SHA-384 digest/;
+    function publishStatus(file: string, bytes: Buffer) {
+      const next = file + ".next";
+      writeFileSync(next, bytes, { flag: "wx", mode: 0o600 });
+      renameSync(next, file);
+    }
+    // The client keeps its own current copy so the ingress must enforce its
+    // independent approval even when its distribution file has changed.
+    const edgeStatus = readFileSync(renewed.ingressInbound.crlFile);
+    const senderStatus = join(dir, "sender-current.crl");
+    publishStatus(senderStatus, edgeStatus);
+    const retiredSender = { ...original.sender, crlFile: senderStatus };
+    const edgeCheck = await route(renewed);
+    publishStatus(renewed.ingressInbound.crlFile, oldEdgeStatus);
+    await denied(
+      "superseded-edge-status",
+      retiredSender,
+      edgeCheck.proxy,
+      unapproved,
+    );
+    await drain();
+    const edgeRestart = await route(renewed);
+    await denied(
+      "superseded-edge-status-after-restart",
+      retiredSender,
+      edgeRestart.proxy,
+      unapproved,
+    );
+    publishStatus(renewed.ingressInbound.crlFile, edgeStatus);
+    assert.equal(
+      await admitted(
+        "edge-status-recovered",
+        renewed,
+        edgeRestart.proxy,
+        leafOrder,
+      ),
+      leafReceipt,
+    );
+    balances();
+    await drain();
+
+    const backendStatus = readFileSync(renewed.receiver.crlFile);
+    const proxyStatus = join(dir, "proxy-current.crl");
+    publishStatus(proxyStatus, backendStatus);
+    const retiredProxy = { ...original.ingressOutbound, crlFile: proxyStatus };
+    const backendCheck = await backend(renewed.receiver);
+    const relayCheck = await ingress(
+      renewed.ingressInbound,
+      retiredProxy,
+      backendCheck,
+    );
+    publishStatus(renewed.receiver.crlFile, oldBackendStatus);
+    await denied(
+      "superseded-backend-status",
+      renewed.sender,
+      relayCheck,
+      unapproved,
+    );
+    await drain();
+    const backendRestart = await backend(renewed.receiver);
+    const relayRestart = await ingress(
+      renewed.ingressInbound,
+      retiredProxy,
+      backendRestart,
+    );
+    await denied(
+      "superseded-backend-status-after-restart",
+      renewed.sender,
+      relayRestart,
+      unapproved,
+    );
+    publishStatus(renewed.receiver.crlFile, backendStatus);
+    const relayRecovered = await ingress(
+      renewed.ingressInbound,
+      renewed.ingressOutbound,
+      backendRestart,
+    );
+    assert.equal(
+      await admitted(
+        "backend-status-recovered",
+        renewed,
+        relayRecovered,
+        leafOrder,
+      ),
+      leafReceipt,
+    );
+    balances();
     await drain();
 
     const issuerRotation = await route(alternate);

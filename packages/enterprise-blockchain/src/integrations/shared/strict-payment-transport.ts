@@ -22,6 +22,8 @@ export interface StrictPaymentHop {
   keyFile: string;
   caFile: string;
   crlFile: string;
+  /** File containing the SHA-384 digest approved through the operator's trust channel. */
+  crlSha384File: string;
 }
 
 export const MAX_PAYMENT_BYTES = 256 * 1024;
@@ -29,6 +31,22 @@ const group = "MLKEM1024";
 const cipher = "TLS_AES_256_GCM_SHA384";
 const deadlineMs = 15000;
 const openssl = () => process.env.PAYMENT_OPENSSL ?? "openssl";
+
+function sha384(bytes: Buffer) {
+  return createHash("sha384").update(bytes).digest("hex");
+}
+
+async function verifyApprovedCrl(path: string, digest: string) {
+  const approved = await readFile(path, "utf8");
+  if (
+    approved !== digest &&
+    approved !== digest + "\n" &&
+    approved !== digest + "\r\n"
+  )
+    throw new Error(
+      "Strict payment CRL does not match the independently approved SHA-384 digest",
+    );
+}
 
 function credentials(hop: StrictPaymentHop) {
   if (
@@ -42,6 +60,8 @@ function credentials(hop: StrictPaymentHop) {
   ) {
     throw new Error("Invalid strict payment hop configuration");
   }
+  if (typeof hop.crlSha384File !== "string" || !hop.crlSha384File)
+    throw new Error("Strict payment requires a CRL approval file");
   const ca = readFileSync(hop.caFile, "utf8");
   const cert = readFileSync(hop.certFile, "utf8");
   // This deployment profile uses one direct issuer per hop. A chain with an
@@ -106,6 +126,8 @@ async function verifyPeer(
       "Strict payment trust anchor changed during listener lifetime",
     );
   const crl = await readFile(hop.crlFile);
+  const crlSha384 = sha384(crl);
+  await verifyApprovedCrl(hop.crlSha384File, crlSha384);
   const directory = await mkdtemp(join(tmpdir(), "payment-trust-"));
   try {
     // Verify the exact anchor and CRL reported in the audit event. The operator
@@ -151,10 +173,10 @@ async function verifyPeer(
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
+  // Approval can advance while the external verifier is running.
+  await verifyApprovedCrl(hop.crlSha384File, crlSha384);
   // A successful TLS 1.3 handshake with exactly one locally enabled group
   // establishes the group on runtimes without a negotiated-group accessor.
-  const digest = (der: Buffer) =>
-    createHash("sha384").update(der).digest("hex");
   console.info(
     JSON.stringify({
       event: "payment-tls",
@@ -171,10 +193,10 @@ async function verifyPeer(
       protocol: socket.getProtocol(),
       group,
       cipher: socket.getCipher().standardName,
-      localSha384: digest(local.raw),
-      peerSha384: digest(peer.raw),
-      anchorSha384: digest(anchor.raw),
-      crlSha384: digest(crl),
+      localSha384: sha384(local.raw),
+      peerSha384: sha384(peer.raw),
+      anchorSha384: sha384(anchor.raw),
+      crlSha384,
       status: "current-signed-crl",
     }),
   );
