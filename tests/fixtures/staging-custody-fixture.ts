@@ -39,8 +39,8 @@ export async function testCustody(dir: string) {
     root = dsa.generateKeyPair("ml-dsa-87"),
     file = join(dir, "payments.sqlite");
   writeFileSync(join(dir, "registrar.pub"), root.publicKey);
-  const reopen = () =>
-    new StagingStore(file, readFileSync(join(dir, "registrar.pub")));
+  const reopen = (database = file) =>
+    new StagingStore(database, readFileSync(join(dir, "registrar.pub")));
   let store = reopen();
   const key = (subject: string, index = 0) =>
     keys.filter((k) => k.subject === subject)[index]!;
@@ -111,9 +111,9 @@ export async function testCustody(dir: string) {
     enroll,
     rotate,
     open,
-    restart() {
+    restart(database = file) {
       store.close();
-      store = reopen();
+      store = reopen(database);
     },
     close() {
       store.close();
