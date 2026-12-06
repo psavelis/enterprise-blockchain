@@ -41,7 +41,7 @@ node scripts/sdk-release.mjs verify-registry /path/to/signed-artifact
 
 ## Exercise a local dry run
 
-Use a clean committed checkout, Node 24.18.0, npm and tar. Install the locked build dependencies with `npm ci`. The following commands run the trust regression checks, build and pack once, sign with a temporary local ML-DSA-87 key, install in a fresh consumer, run the cross-provider vectors, both payment profiles, enrolled-ledger authorization and simulated device-attestation checks from the installed SDK, then simulate npm publication from the identical bytes. Use a new output directory outside the checkout.
+Use a clean committed checkout, Node 24.18.0, npm and tar. Install the locked build dependencies with `npm ci`. The following commands run the trust regression checks, build and pack once, sign with a temporary local ML-DSA-87 key, install in a fresh consumer, run the cross-provider vectors, both payment profiles, verified backup recovery, enrolled-ledger authorization and simulated device-attestation checks from the installed SDK, then simulate npm publication from the identical bytes. Use a new output directory outside the checkout.
 
 ```sh
 node --test tests/release/sdk-release.test.mjs
