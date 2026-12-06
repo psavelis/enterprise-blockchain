@@ -16,7 +16,7 @@
 /* eslint-disable @typescript-eslint/require-await */
 
 import { createHash } from "node:crypto";
-import { hash } from "starknet";
+import { createRequire } from "node:module";
 
 import type {
   LedgerTransaction,
@@ -47,12 +47,22 @@ export interface StarknetProofAdapterConfig {
 export class StarknetProofAdapter implements StarkProofGeneratorPort {
   private readonly config: Required<StarknetProofAdapterConfig>;
   private readonly verificationKeyHash: string;
+  private readonly hash: typeof import("starknet").hash;
   private blockNumber = 0n;
 
   constructor(
     private readonly clock: ClockPort,
     config: StarknetProofAdapterConfig = {},
   ) {
+    try {
+      const load = createRequire(import.meta.url);
+      this.hash = (load("starknet") as typeof import("starknet")).hash;
+    } catch (cause) {
+      throw new Error(
+        "StarknetProofAdapter requires the optional starknet peer dependency",
+        { cause },
+      );
+    }
     this.config = {
       network: config.network ?? "sepolia",
       verbose: config.verbose ?? false,
@@ -285,7 +295,7 @@ export class StarknetProofAdapter implements StarkProofGeneratorPort {
 
   private hashString(input: string): FieldElement {
     // Use StarkNet's Pedersen hash via starknet.js
-    const felt = hash.starknetKeccak(input);
+    const felt = this.hash.starknetKeccak(input);
     return FieldElement.fromBigInt(BigInt(felt), STARK_PRIME);
   }
 
@@ -352,7 +362,10 @@ export class StarknetProofAdapter implements StarkProofGeneratorPort {
 
   private pedersenHash(a: FieldElement, b: FieldElement): FieldElement {
     // Use StarkNet's Pedersen hash
-    const result = hash.computePedersenHash("0x" + a.toHex(), "0x" + b.toHex());
+    const result = this.hash.computePedersenHash(
+      "0x" + a.toHex(),
+      "0x" + b.toHex(),
+    );
     return FieldElement.fromBigInt(BigInt(result), STARK_PRIME);
   }
 }

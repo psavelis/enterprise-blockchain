@@ -317,6 +317,8 @@ function exerciseStage(directory, manifest) {
   const fixture = join(directory, "checks");
   const paths = [
     "tests/staging-payment.e2e.ts",
+    "tests/stark-ledger-authorization.test.ts",
+    "tests/p2mr-authority.test.ts",
     "tests/fixtures/staging-fixture-sdk.ts",
     "tests/fixtures/staging-custody-fixture.ts",
     "tests/fixtures/test-bank-agent.ts",
@@ -367,6 +369,8 @@ function exerciseStage(directory, manifest) {
       env.PAYMENT_TEST_TSX,
       "--test",
       "tests/staging-payment.e2e.ts",
+      "tests/stark-ledger-authorization.test.ts",
+      "tests/p2mr-authority.test.ts",
     ],
     fixture,
     { env },
