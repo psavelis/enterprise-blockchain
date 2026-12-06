@@ -14,11 +14,13 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
+  realpathSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { stripTypeScriptTypes } from "node:module";
@@ -295,6 +297,145 @@ export async function promoteLatest(
   return { ...receipt, previousLatest, latest: receipt.version };
 }
 
+function packageFiles(root, installed = false) {
+  const files = new Map();
+  function scan(directory) {
+    for (const entry of readdirSync(directory, { withFileTypes: true })) {
+      // The app's dependencies may be physically nested below the installed SDK.
+      if (directory === root && entry.name === "node_modules") {
+        assert.ok(
+          installed && entry.isDirectory(),
+          "Unexpected SDK dependency directory",
+        );
+        continue;
+      }
+      const path = join(directory, entry.name);
+      const name = relative(root, path);
+      if (entry.isDirectory()) scan(path);
+      else {
+        assert.ok(
+          entry.isFile(),
+          "SDK package entry must be a regular file: " + name,
+        );
+        files.set(name, sha384(readFileSync(path)));
+      }
+    }
+  }
+  scan(root);
+  return files;
+}
+
+function installedSdkCopies(consumer, manifest, bytes) {
+  const cwd = realpathSync(consumer);
+  const output = run(
+    "npm",
+    [
+      "ls",
+      "--all",
+      "--parseable",
+      "--offline",
+      "--ignore-scripts",
+      "--package-lock-only=false",
+    ],
+    cwd,
+    {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+      maxBuffer: 16 * 1024 * 1024,
+    },
+  );
+  const installations = [];
+  for (const location of new Set(output.trimEnd().split(/\r?\n/))) {
+    if (!location || location === cwd) continue;
+    const actual = realpathSync(location);
+    const local = relative(cwd, location);
+    for (const path of [local, relative(cwd, actual)]) {
+      assert.ok(
+        path &&
+          path !== ".." &&
+          !path.startsWith(".." + sep) &&
+          !isAbsolute(path),
+        "Consumer package tree extends outside the supplied directory",
+      );
+    }
+    const path = local.split(sep).join("/");
+    const metadata = readJson(join(actual, "package.json"));
+    if (
+      metadata.name !== packageName &&
+      !("/" + path).endsWith("/node_modules/" + packageName)
+    )
+      continue;
+    assert.equal(
+      actual,
+      location,
+      "Installed SDK must be a physical package copy: " + path,
+    );
+    assert.equal(
+      metadata.name,
+      packageName,
+      "Installed SDK package identity differs: " + path,
+    );
+    assert.equal(
+      metadata.version,
+      manifest.version,
+      "Installed SDK version differs from approved release: " + path,
+    );
+    installations.push({ actual, path, version: metadata.version });
+  }
+  assert.ok(
+    installations.length,
+    "No installed SDK found in the consumer package tree",
+  );
+
+  const scratch = mkdtempSync(join(tmpdir(), ".sdk-compare-"));
+  try {
+    run("tar", ["-xzf", "-", "--no-same-owner", "-C", scratch], cwd, {
+      input: bytes,
+      stdio: ["pipe", "ignore", "inherit"],
+    });
+    const expected = packageFiles(join(scratch, "package"));
+    for (const { actual, path } of installations) {
+      const observed = packageFiles(actual, true);
+      assert.equal(
+        observed.size,
+        expected.size,
+        "Installed SDK file set differs: " + path,
+      );
+      for (const [file, digest] of expected)
+        assert.equal(
+          observed.get(file),
+          digest,
+          "Installed SDK file differs: " + join(path, file),
+        );
+    }
+    return installations
+      .map(({ path, version }) => ({ path, version, files: expected.size }))
+      .sort((a, b) => a.path.localeCompare(b.path));
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
+}
+
+export function verifyInstalledSdk(directory, policy, stagedDigest, consumer) {
+  assert.ok(consumer, "Pass the installed application directory");
+  const { manifest, bytes } = verifyArtifact(directory, policy);
+  assert.equal(
+    manifest.revision,
+    revision(),
+    "Checkout does not match approved release",
+  );
+  assert.equal(
+    manifest.sha384,
+    stagedDigest,
+    "Installed verification needs the exact digest accepted by staging",
+  );
+  return {
+    ...manifest,
+    integrity: "sha512-" + createHash("sha512").update(bytes).digest("base64"),
+    installations: installedSdkCopies(consumer, manifest, bytes),
+  };
+}
+
 function fromCommit(revision, path) {
   return execFileSync("git", ["show", revision + ":" + path], {
     cwd: root,
@@ -303,7 +444,7 @@ function fromCommit(revision, path) {
   });
 }
 
-function installSdk(directory, manifest) {
+function installSdk(directory, manifest, bytes) {
   const sourceLock = JSON.parse(
     fromCommit(manifest.revision, "package-lock.json"),
   ).packages;
@@ -357,6 +498,7 @@ function installSdk(directory, manifest) {
       "Consumer dependency differs from source lock: " + path,
     );
   }
+  installedSdkCopies(directory, manifest, bytes);
   // The operator entry points come from the Git objects pinned by the signed release.
   for (const name of ["index", "staging"]) {
     const source = fromCommit(
@@ -484,7 +626,7 @@ export function stageOrPromote(
     const archive = join(isolated, manifest.filename);
     writeNew(archive, bytes);
     if (staging) {
-      installSdk(isolated, manifest);
+      installSdk(isolated, manifest, bytes);
       if (operation === "stage") exerciseStage(isolated, manifest);
       else {
         writeNew(
@@ -555,6 +697,7 @@ function main() {
       "promote",
       "dry-run",
       "verify-registry",
+      "verify-installed",
     ].includes(op),
     "Unknown release operation",
   );
@@ -563,6 +706,16 @@ function main() {
     "Provision the release trust policy independently",
   );
   const policy = JSON.parse(process.env.SDK_RELEASE_POLICY);
+  if (op === "verify-installed") {
+    const receipt = verifyInstalledSdk(
+      directory,
+      policy,
+      process.env.SDK_STAGED_SHA384,
+      destination,
+    );
+    console.log(JSON.stringify({ operation: op, ...receipt }));
+    return;
+  }
   if (op === "verify-registry")
     return verifyRegistry(
       directory,

@@ -2,10 +2,12 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash, generateKeyPairSync } from "node:crypto";
 import {
+  cpSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -20,6 +22,7 @@ import {
   signArtifact,
   stageOrPromote,
   verifyArtifact,
+  verifyInstalledSdk,
   verifyRegistry,
 } from "../../scripts/sdk-release.mjs";
 
@@ -227,5 +230,157 @@ test("release verification uses independent trust and the exact staged bytes", a
   assert.throws(
     () => verifyArtifact(first, policy),
     /Release signature refused/,
+  );
+});
+
+test("downstream verification checks every installed SDK copy against the approved tarball", (t) => {
+  const scratch = mkdtempSync(join(tmpdir(), "sdk-installed-test-"));
+  t.after(() => rmSync(scratch, { force: true, recursive: true }));
+  const { privateKey, publicKey } = generateKeyPairSync("ml-dsa-87");
+  const version = packageVersion();
+  const buildRevision = revision();
+  const source = join(scratch, "package");
+  const directory = join(scratch, "artifact");
+  mkdirSync(source);
+  mkdirSync(directory);
+  const archive = join(
+    directory,
+    "psavelis-enterprise-blockchain-" + version + ".tgz",
+  );
+  const contents =
+    'throw new Error("The verifier must not load the installed SDK");\n';
+  writeFileSync(join(source, "index.js"), contents);
+  writeFileSync(
+    join(source, "package.json"),
+    JSON.stringify({ name: packageName, version, main: "./index.js" }),
+  );
+  execFileSync("tar", ["-czf", archive, "package"], { cwd: scratch });
+  const bytes = readFileSync(archive);
+  const sha384 = createHash("sha384").update(bytes).digest("hex");
+  signArtifact(directory, privateKey, { revision: buildRevision, sha384 });
+  const policy = {
+    revision: buildRevision,
+    version,
+    signers: [anchor(publicKey)],
+  };
+
+  const consumer = join(scratch, "consumer");
+  const modules = join(consumer, "node_modules");
+  const wrapper = join(modules, "example-wrapper");
+  const direct = join(modules, packageName);
+  const alias = join(wrapper, "node_modules", "sdk-alias");
+  mkdirSync(wrapper, { recursive: true });
+  writeFileSync(
+    join(consumer, "package.json"),
+    JSON.stringify({
+      name: "example-consumer",
+      version: "1.0.0",
+      dependencies: { [packageName]: version, "example-wrapper": "1.0.0" },
+    }),
+  );
+  writeFileSync(
+    join(wrapper, "package.json"),
+    JSON.stringify({
+      name: "example-wrapper",
+      version: "1.0.0",
+      dependencies: { "sdk-alias": "npm:" + packageName + "@" + version },
+    }),
+  );
+  cpSync(source, direct, { recursive: true });
+  cpSync(source, alias, { recursive: true });
+
+  const verify = () => verifyInstalledSdk(directory, policy, sha384, consumer);
+  const receipt = verify();
+  assert.equal(
+    receipt.integrity,
+    "sha512-" + createHash("sha512").update(bytes).digest("base64"),
+  );
+  assert.deepEqual(receipt.installations, [
+    { path: "node_modules/" + packageName, version, files: 2 },
+    {
+      path: "node_modules/example-wrapper/node_modules/sdk-alias",
+      version,
+      files: 2,
+    },
+  ]);
+  const cliReceipt = execFileSync(
+    process.execPath,
+    ["scripts/sdk-release.mjs", "verify-installed", directory, consumer],
+    {
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        SDK_STAGED_SHA384: sha384,
+        SDK_RELEASE_POLICY: JSON.stringify(policy),
+      },
+    },
+  );
+  assert.deepEqual(JSON.parse(cliReceipt), {
+    operation: "verify-installed",
+    ...receipt,
+  });
+  assert.throws(
+    () => verifyInstalledSdk(directory, policy, undefined, consumer),
+    /exact digest accepted by staging/,
+  );
+  assert.throws(
+    () =>
+      verifyInstalledSdk(
+        directory,
+        { ...policy, signers: [] },
+        sha384,
+        consumer,
+      ),
+    /unknown, revoked or ambiguous/,
+  );
+
+  const wrapperManifest = join(wrapper, "package.json");
+  const aliasManifest = join(alias, "package.json");
+  const originalWrapper = readFileSync(wrapperManifest);
+  const originalAlias = readFileSync(aliasManifest);
+  const retiredVersion = "0.0.1";
+  const retiredWrapper = JSON.parse(originalWrapper);
+  retiredWrapper.dependencies["sdk-alias"] =
+    "npm:" + packageName + "@" + retiredVersion;
+  writeFileSync(wrapperManifest, JSON.stringify(retiredWrapper));
+  writeFileSync(
+    aliasManifest,
+    JSON.stringify({ ...JSON.parse(originalAlias), version: retiredVersion }),
+  );
+  assert.throws(
+    verify,
+    /Installed SDK version differs from approved release.*sdk-alias/,
+  );
+  writeFileSync(wrapperManifest, originalWrapper);
+  writeFileSync(aliasManifest, originalAlias);
+
+  const aliasEntry = join(alias, "index.js");
+  writeFileSync(
+    aliasEntry,
+    "// Changed installed copy with unchanged metadata\n",
+  );
+  assert.throws(verify, /Installed SDK file differs.*sdk-alias/);
+  writeFileSync(aliasEntry, contents);
+
+  const extra = join(direct, "unexpected.js");
+  writeFileSync(extra, "// Unexpected installed file\n");
+  assert.throws(verify, /Installed SDK file set differs/);
+  rmSync(extra);
+
+  rmSync(aliasEntry);
+  symlinkSync(join(direct, "index.js"), aliasEntry);
+  assert.throws(verify, /SDK package entry must be a regular file/);
+  rmSync(aliasEntry);
+  writeFileSync(aliasEntry, contents);
+
+  const empty = join(scratch, "empty");
+  mkdirSync(empty);
+  writeFileSync(
+    join(empty, "package.json"),
+    JSON.stringify({ name: "retired-consumer", version: "1.0.0" }),
+  );
+  assert.throws(
+    () => verifyInstalledSdk(directory, policy, sha384, empty),
+    /No installed SDK found/,
   );
 });

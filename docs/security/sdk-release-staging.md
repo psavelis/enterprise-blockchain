@@ -61,6 +61,18 @@ node /var/staging/payment-rc1/payment.js --profile=cnsa-2.0 --staging receiver /
 
 The release-bound CLI is derived from the Git objects named by the signed manifest. The runtime requires Node 24.18.0, OpenSSL with the strict provider, curl, custody access, the configured bank records and authenticated transport credentials.
 
+## Verify the downstream installation
+
+Run the check from the approved SDK checkout against an immutable application build or a read-only deployment snapshot. Supply the signed artifact, independently provisioned `SDK_RELEASE_POLICY` and approved staging digest `SDK_STAGED_SHA384`. The application directory should contain the installed npm package tree used by the service.
+
+```sh
+node scripts/sdk-release.mjs verify-installed /approved/sdk/artifact /app
+```
+
+The check inventories the actual npm tree, verifies each reported SDK copy's version and packaged files against the signed archive, and returns a JSON receipt with the Git revision, package SHA-384, npm SHA-512 integrity, relative installation paths and file counts. Save the receipt with the application lockfile, immutable image digest, enabled SDK profile and synthetic acceptance results. A changed, missing or additional file in an SDK copy blocks the receipt. A linked SDK package or a dependency resolved outside the supplied application directory also blocks the receipt. The check is offline and reads the application tree without executing its dependencies.
+
+Use the dependency-manager or bundler's build evidence for SDKs embedded in bundles or installed without an npm-compatible tree. Run verification separately in each application image or workspace used for settlement. An application that intentionally removed the SDK should provide removal evidence with its own build and test results.
+
 ## Run the hosted path
 
 Pull-request acceptance rehearses the final npm publication in an empty offline cache, allowing a previously published revision to be retested. Protected release dry runs use the public registry and require an available package version.
