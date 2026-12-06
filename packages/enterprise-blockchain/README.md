@@ -41,6 +41,8 @@ import {
 
 The tested runtime is Node 24.18.0 with MLKEM1024 and a compatible OpenSSL CLI for certificate validation. The receiver callback verifies application authorization and decides settlement. See the [staging transport runbook](https://github.com/psavelis/enterprise-blockchain/blob/main/docs/security/cnsa-payment-staging.md) for trust and revocation configuration.
 
+For portable staging backups, import `createEncryptedStagingBackup` and `restoreEncryptedStagingBackup` from `@psavelis/enterprise-blockchain/mpc`. Use a dedicated AES-256 key with an immutable key ID and pin the archive's SHA-384 through a separate recovery trust channel. [Backup and restore runbook](https://github.com/psavelis/enterprise-blockchain/blob/main/docs/security/staging-custody.md#checked-backup-and-restore)
+
 ## Industry Use Cases
 
 ### 1. Post-Quantum Key Exchange (ML-KEM-768)
