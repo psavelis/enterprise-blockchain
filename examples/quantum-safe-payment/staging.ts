@@ -16,16 +16,19 @@ const {
   StagingStore,
   verifyStagingReceipt,
 } = (await import(sdkName)) as typeof import("../../modules/mpc/src/index.js");
-import {
-  startPaymentIngress,
-  startPaymentReceiver,
-  sendStagingPayment,
-  type PaymentHop,
-} from "./staging-transport.js";
+import type { StrictPaymentHop } from "../../packages/enterprise-blockchain/src/integrations/shared/payment-transport.js";
+const transportSdkName = "@psavelis/enterprise-blockchain/payment-transport";
+const {
+  startStrictPaymentIngress,
+  startStrictPaymentReceiver,
+  sendStrictPayment,
+} = (await import(
+  transportSdkName
+)) as typeof import("../../packages/enterprise-blockchain/src/integrations/shared/payment-transport.js");
 
 interface StagingConfig {
-  inbound: PaymentHop;
-  outbound: PaymentHop;
+  inbound: StrictPaymentHop;
+  outbound: StrictPaymentHop;
   database: string;
   registrarPublicKeyFile: string;
   subject: string;
@@ -45,7 +48,7 @@ export async function runStagingPayment(args: string[]) {
     );
   const config = read<StagingConfig>(configFile);
   if (role === "ingress") {
-    return startPaymentIngress(config.inbound, config.outbound);
+    return startStrictPaymentIngress(config.inbound, config.outbound);
   }
   const store = new StagingStore(
     config.database,
@@ -101,7 +104,7 @@ export async function runStagingPayment(args: string[]) {
           bytes: Buffer.byteLength(JSON.stringify(envelope)),
         }),
       );
-      const reply = await sendStagingPayment(config.outbound, envelope);
+      const reply = await sendStrictPayment(config.outbound, envelope);
       console.log(
         JSON.stringify({
           receipt: verifyStagingReceipt(request.instruction, reply),
@@ -112,7 +115,7 @@ export async function runStagingPayment(args: string[]) {
     if (role === "receiver") {
       if (!config.expectedSender)
         throw new Error("Receiver requires its enrolled sender identity");
-      const receiver = await startPaymentReceiver(
+      const receiver = await startStrictPaymentReceiver(
         config.inbound,
         (envelope: unknown) =>
           Promise.resolve(
