@@ -1,4 +1,6 @@
+import { createSecretKey } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { isAbsolute } from "node:path";
 
 import type {
   BankKeyRecord,
@@ -15,7 +17,9 @@ const {
   signStagingApproval,
   StagingStore,
   createStagingBackup,
+  createEncryptedStagingBackup,
   restoreStagingBackup,
+  restoreEncryptedStagingBackup,
   verifyStagingReceipt,
 } = (await import(sdkName)) as typeof import("../../modules/mpc/src/index.js");
 import type { StrictPaymentHop } from "../../packages/enterprise-blockchain/src/integrations/shared/payment-transport.js";
@@ -34,6 +38,7 @@ interface StagingConfig {
   database: string;
   registrarPublicKeyFile: string;
   recoveryBackupSha384?: string;
+  recoveryEncryption?: { keyId: string; keyFile: string };
   subject: string;
   custodySocket: string;
   custodyServiceUid?: number;
@@ -54,6 +59,46 @@ export async function runStagingPayment(args: string[]) {
     return startStrictPaymentIngress(config.inbound, config.outbound);
   }
   const registrarPublicKey = readFileSync(config.registrarPublicKeyFile);
+  if (role === "backup-encrypted" || role === "restore-encrypted") {
+    const encryption = config.recoveryEncryption;
+    if (
+      !encryption ||
+      typeof encryption.keyFile !== "string" ||
+      !isAbsolute(encryption.keyFile)
+    )
+      throw new Error(
+        "Encrypted recovery requires an absolute backup key file",
+      );
+    const bytes = readFileSync(encryption.keyFile);
+    let key;
+    try {
+      if (bytes.length !== 32)
+        throw new Error(
+          "Encrypted recovery requires a 32-byte backup key file",
+        );
+      key = createSecretKey(bytes);
+    } finally {
+      bytes.fill(0);
+    }
+    const backupKey = { id: encryption.keyId, key };
+    const sha384 =
+      role === "backup-encrypted"
+        ? await createEncryptedStagingBackup(
+            config.database,
+            inputFile!,
+            registrarPublicKey,
+            backupKey,
+          )
+        : await restoreEncryptedStagingBackup(
+            inputFile!,
+            config.database,
+            registrarPublicKey,
+            config.recoveryBackupSha384 ?? "",
+            backupKey,
+          );
+    console.log(JSON.stringify({ sha384, keyId: backupKey.id }));
+    return;
+  }
   if (role === "backup") {
     const sha384 = await createStagingBackup(
       config.database,
