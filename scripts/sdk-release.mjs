@@ -28,6 +28,8 @@ export const packageName = "@psavelis/enterprise-blockchain";
 const algorithm = "ml-dsa-87";
 const domain = "enterprise-blockchain:sdk-release/v2";
 const registry = "https://registry.npmjs.org";
+const registryPackage = registry + "/" + encodeURIComponent(packageName);
+const candidateTag = "release-candidate";
 const sha384 = (bytes) => createHash("sha384").update(bytes).digest("hex");
 const run = (cmd, args, cwd = root, opts = {}) =>
   execFileSync(cmd, args, { cwd, stdio: "inherit", ...opts });
@@ -164,6 +166,19 @@ export function verifyArtifact(directory, policy) {
   return { manifest, bytes };
 }
 
+async function getRegistryResponse(url) {
+  const response = await fetch(url, {
+    cache: "no-store",
+    redirect: "error",
+    signal: AbortSignal.timeout(30_000),
+  });
+  assert.ok(
+    response.ok,
+    "Public npm registry returned HTTP " + response.status + " for " + url,
+  );
+  return response;
+}
+
 export async function verifyRegistry(directory, policy, stagedDigest) {
   const { manifest } = verifyArtifact(directory, policy);
   assert.equal(
@@ -177,25 +192,11 @@ export async function verifyRegistry(directory, policy, stagedDigest) {
     "Registry verification needs the exact digest accepted by staging",
   );
 
-  const get = async (url) => {
-    const response = await fetch(url, {
-      cache: "no-store",
-      redirect: "error",
-      signal: AbortSignal.timeout(30_000),
-    });
-    assert.ok(
-      response.ok,
-      "Public npm registry returned HTTP " + response.status + " for " + url,
-    );
-    return response;
-  };
-  const metadata = await get(
-    registry +
-      "/" +
-      encodeURIComponent(packageName) +
-      "/" +
-      encodeURIComponent(manifest.version),
-  ).then((response) => response.json());
+  const metadata = await (
+    await getRegistryResponse(
+      registryPackage + "/" + encodeURIComponent(manifest.version),
+    )
+  ).json();
   assert.equal(metadata.name, packageName, "Registry package mismatch");
   assert.equal(metadata.version, manifest.version, "Registry version mismatch");
   const tarball =
@@ -210,7 +211,7 @@ export async function verifyRegistry(directory, policy, stagedDigest) {
     "Unexpected registry tarball location",
   );
   const bytes = Buffer.from(
-    await get(tarball).then((response) => response.arrayBuffer()),
+    await (await getRegistryResponse(tarball)).arrayBuffer(),
   );
   assert.equal(
     bytes.length,
@@ -231,6 +232,67 @@ export async function verifyRegistry(directory, policy, stagedDigest) {
   );
 
   return { ...manifest, tarball, integrity };
+}
+
+function addLatestTag(version) {
+  const directory = mkdtempSync(join(tmpdir(), ".sdk-npm-promote-"));
+  try {
+    run(
+      "npm",
+      [
+        "dist-tag",
+        "add",
+        packageName + "@" + version,
+        "latest",
+        "--registry=" + registry,
+      ],
+      directory,
+      { stdio: ["ignore", "ignore", "inherit"] },
+    );
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+}
+
+export async function promoteLatest(
+  directory,
+  policy,
+  stagedDigest,
+  expectedLatest,
+  setLatest = addLatestTag,
+) {
+  assert.ok(
+    expectedLatest,
+    "Pin the currently approved latest npm version before promotion",
+  );
+  filenameFor(expectedLatest);
+  const receipt = await verifyRegistry(directory, policy, stagedDigest);
+  async function latest() {
+    const distTags = (
+      await (await getRegistryResponse(registryPackage)).json()
+    )["dist-tags"];
+    assert.equal(
+      typeof distTags?.latest,
+      "string",
+      "Public npm latest tag is unavailable",
+    );
+    return distTags.latest;
+  }
+  const previousLatest = await latest();
+  if (previousLatest !== receipt.version) {
+    assert.equal(
+      previousLatest,
+      expectedLatest,
+      "Public npm latest tag changed since release approval",
+    );
+    setLatest(receipt.version);
+    assert.equal(
+      await latest(),
+      receipt.version,
+      "Public npm latest tag does not resolve to the verified release",
+    );
+  }
+  return { ...receipt, previousLatest, latest: receipt.version };
 }
 
 function fromCommit(revision, path) {
@@ -390,7 +452,9 @@ export function stageOrPromote(
   stagedDigest,
   destination,
 ) {
-  assert.ok(["stage", "install", "promote", "dry-run"].includes(operation));
+  assert.ok(
+    ["stage", "install", "publish-candidate", "dry-run"].includes(operation),
+  );
   const { manifest, bytes } = verifyArtifact(directory, policy);
   assert.equal(
     manifest.revision,
@@ -443,6 +507,7 @@ export function stageOrPromote(
           "--access",
           "public",
           "--registry=" + registry,
+          "--tag=" + candidateTag,
           ...(operation === "dry-run" ? ["--dry-run"] : []),
         ],
         isolated,
@@ -479,7 +544,14 @@ function main() {
       },
     );
   assert.ok(
-    ["stage", "install", "promote", "dry-run", "verify-registry"].includes(op),
+    [
+      "stage",
+      "install",
+      "publish-candidate",
+      "promote",
+      "dry-run",
+      "verify-registry",
+    ].includes(op),
     "Unknown release operation",
   );
   assert.ok(
@@ -492,6 +564,15 @@ function main() {
       directory,
       policy,
       process.env.SDK_STAGED_SHA384,
+    ).then((receipt) =>
+      console.log(JSON.stringify({ operation: op, ...receipt })),
+    );
+  if (op === "promote")
+    return promoteLatest(
+      directory,
+      policy,
+      process.env.SDK_STAGED_SHA384,
+      process.env.SDK_EXPECTED_LATEST,
     ).then((receipt) =>
       console.log(JSON.stringify({ operation: op, ...receipt })),
     );

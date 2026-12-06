@@ -23,11 +23,15 @@ The Publish Library workflow builds one tarball from the checked-out commit. The
 }
 ```
 
-## Verify the registry copy
+## Verify the registry copy before advancing the default tag
 
 Dispatch Publish Library with the default dry run first. After review and release approval, use the approved ref and explicitly set `dry_run=false`. Pushing a tag alone does not start publication.
 
-The post-publication job uses the staging trust policy without the npm publishing credential. It fetches the exact version from the public registry, verifies its SHA-512 integrity, and compares its bytes to the independently verified ML-DSA-87 manifest and the staging SHA-384 receipt. Retain the `sdk-registry-verification` artifact with the signed pack and deployment record. If the version is temporarily unavailable, rerun the registry verification job after the registry reports it. A persistent absence or any mismatch holds downstream rollout for investigation.
+The publish job uploads the exact verified archive under the `release-candidate` dist-tag. An explicit version or candidate-tag install can see those public bytes. The default `latest` tag is advanced only after the read-only registry job succeeds. That job uses the staging trust policy without the npm publishing credential. It fetches the exact version from the public registry, verifies its SHA-512 integrity, and compares its bytes to the independently verified ML-DSA-87 manifest and the staging SHA-384 receipt. Retain the `sdk-registry-verification` artifact with the signed pack and deployment record. If the version is temporarily unavailable, rerun the registry verification job after the registry reports it. A persistent absence or any mismatch holds downstream rollout for investigation.
+
+Set the `SDK_EXPECTED_LATEST` variable in the protected promotion environment to the current default version from the approved rollout record. The final job uses the independently provisioned promotion policy to recheck the public bytes, checks the approved predecessor, moves `latest`, and reads the tag back. Keep the registry and promotion receipts with the release record. Release workflows serialize their publication operations. Coordinate any other npm tag writers through the same release authority.
+
+If candidate publication completed before the job reported success, recover the signed artifact and staging digest from that run. Verify the already published version and resume from the approved promotion step with the same revision and separate environment policy. If npm takes time to serve the new tag, rerun promotion after propagation. An already verified, correctly tagged version is accepted without moving the tag again.
 
 An operator can rerun the check from the approved revision with the independently provisioned `SDK_RELEASE_POLICY` and `SDK_STAGED_SHA384` recorded by staging.
 
@@ -61,4 +65,4 @@ The release-bound CLI is derived from the Git objects named by the signed manife
 
 Pull-request acceptance rehearses the final npm publication in an empty offline cache, allowing a previously published revision to be retested. Protected release dry runs use the public registry and require an available package version.
 
-Dispatch **Publish Library** on the reviewed ref with **Dry run** enabled. Its build, sign, stage and promote jobs transfer one immutable candidate between runners. Staging pins direct dependencies to the reviewed source lock and checks every installed registry dependency's version and integrity. It installs a private copy of the verified bytes with lifecycle scripts disabled. A failed payment or vector check withholds the staging digest. Promotion downloads the signed artifact again, checks its own policy and staged digest, and invokes npm with the verified tarball. Publication requires an explicitly authorized manual dispatch with dry run disabled.
+Dispatch **Publish Library** on the reviewed ref with **Dry run** enabled. Its build, sign, stage, candidate publication, registry verification and promotion jobs transfer one immutable candidate between runners. Staging pins direct dependencies to the reviewed source lock and checks every installed registry dependency's version and integrity. It installs a private copy of the verified bytes with lifecycle scripts disabled. A failed payment or vector check withholds the staging digest. Candidate publication downloads the signed artifact again, checks its own policy and staged digest, and invokes npm with the verified tarball under the candidate tag. Publication requires an explicitly authorized manual dispatch with dry run disabled.
