@@ -1,9 +1,6 @@
 name: Publish Library
 
 on:
-  push:
-    tags:
-      - "v*.*.*"
   workflow_dispatch:
     inputs:
       dry_run:
@@ -134,3 +131,32 @@ jobs:
           SDK_STAGED_SHA384: ${{ needs.stage.outputs.sha384 }}
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: node scripts/sdk-release.mjs promote "$RUNNER_TEMP/sdk"
+
+  verify-registry:
+    if: ${{ !inputs.dry_run }}
+    needs: [stage, promote]
+    runs-on: ubuntu-latest
+    environment: sdk-staging
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24.18.0"
+      - uses: actions/download-artifact@v4
+        with:
+          name: sdk-signed
+          path: ${{ runner.temp }}/sdk
+      - name: Verify public registry bytes with staging trust
+        env:
+          SDK_RELEASE_POLICY: ${{ vars.SDK_RELEASE_POLICY }}
+          SDK_STAGED_SHA384: ${{ needs.stage.outputs.sha384 }}
+        run: |
+          node scripts/sdk-release.mjs verify-registry "$RUNNER_TEMP/sdk" > "$RUNNER_TEMP/sdk-registry-verification.json"
+          cat "$RUNNER_TEMP/sdk-registry-verification.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sdk-registry-verification
+          path: ${{ runner.temp }}/sdk-registry-verification.json
+          if-no-files-found: error

@@ -19,9 +19,10 @@ import {
   signArtifact,
   stageOrPromote,
   verifyArtifact,
+  verifyRegistry,
 } from "../../scripts/sdk-release.mjs";
 
-test("staging and promotion enforce independently provisioned release policy", (t) => {
+test("release verification uses independent trust and the exact staged bytes", async (t) => {
   const scratch = mkdtempSync(join(tmpdir(), "sdk-trust-test-"));
   t.after(() => rmSync(scratch, { force: true, recursive: true }));
   const original = generateKeyPairSync("ml-dsa-87"),
@@ -113,6 +114,59 @@ test("staging and promotion enforce independently provisioned release policy", (
     /exact digest/,
   );
   assert.throws(() => readFileSync(join(destination, "payment.js")), /ENOENT/);
+  const registryRoot = "https://registry.npmjs.org/";
+  const metadataUrl =
+    registryRoot + encodeURIComponent(packageName) + "/" + version;
+  const tarball =
+    registryRoot + packageName + "/-/" + filename.replace("psavelis-", "");
+  const metadata = {
+    name: packageName,
+    version,
+    dist: {
+      tarball,
+      integrity:
+        "sha512-" + createHash("sha512").update(active.bytes).digest("base64"),
+    },
+  };
+  let registryBytes = active.bytes;
+  let registryStatus = 200;
+  const fetchMock = t.mock.method(globalThis, "fetch", async (url, options) => {
+    assert.equal(options.redirect, "error");
+    assert.equal(options.cache, "no-store");
+    if (url === metadataUrl)
+      return Response.json(metadata, { status: registryStatus });
+    assert.equal(url, tarball);
+    return new Response(registryBytes);
+  });
+  const checkRegistry = () =>
+    verifyRegistry(first, policy, active.manifest.sha384);
+  await assert.rejects(
+    verifyRegistry(first, policy, "0".repeat(96)),
+    /exact digest/,
+  );
+  await assert.rejects(
+    verifyRegistry(first, { ...policy, signers: [] }, active.manifest.sha384),
+    /unknown, revoked or ambiguous/,
+  );
+  assert.equal(fetchMock.mock.callCount(), 0);
+  assert.deepEqual(await checkRegistry(), {
+    ...active.manifest,
+    tarball,
+    integrity: metadata.dist.integrity,
+  });
+  registryBytes = Buffer.from(active.bytes);
+  registryBytes[0] ^= 1;
+  await assert.rejects(checkRegistry(), /differs from the signed manifest/);
+  registryBytes = active.bytes;
+  metadata.dist.integrity = "sha512-wrong";
+  await assert.rejects(checkRegistry(), /SHA-512 integrity mismatch/);
+  metadata.dist.tarball = "https://example.test/package.tgz";
+  const callsBeforeUnexpectedLocation = fetchMock.mock.callCount();
+  await assert.rejects(checkRegistry(), /Unexpected registry tarball location/);
+  assert.equal(fetchMock.mock.callCount() - callsBeforeUnexpectedLocation, 1);
+  registryStatus = 404;
+  await assert.rejects(checkRegistry(), /HTTP 404/);
+
   const archive = join(first, filename),
     tampered = Buffer.from(active.bytes);
   tampered[0] ^= 1;

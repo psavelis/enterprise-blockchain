@@ -23,6 +23,18 @@ The Publish Library workflow builds one tarball from the checked-out commit. The
 }
 ```
 
+## Verify the registry copy
+
+Dispatch Publish Library with the default dry run first. After review and release approval, use the approved ref and explicitly set `dry_run=false`. Pushing a tag alone does not start publication.
+
+The post-publication job uses the staging trust policy without the npm publishing credential. It fetches the exact version from the public registry, verifies its SHA-512 integrity, and compares its bytes to the independently verified ML-DSA-87 manifest and the staging SHA-384 receipt. Retain the `sdk-registry-verification` artifact with the signed pack and deployment record. If the version is temporarily unavailable, rerun the registry verification job after the registry reports it. A persistent absence or any mismatch holds downstream rollout for investigation.
+
+An operator can rerun the check from the approved revision with the independently provisioned `SDK_RELEASE_POLICY` and `SDK_STAGED_SHA384` recorded by staging.
+
+```sh
+node scripts/sdk-release.mjs verify-registry /path/to/signed-artifact
+```
+
 ## Exercise a local dry run
 
 Use a clean committed checkout, Node 24.18.0, npm and tar. Install the locked build dependencies with `npm ci`. The following commands run the trust regression checks, build and pack once, sign with a temporary local ML-DSA-87 key, install in a fresh consumer, run the cross-provider vectors and both payment profiles, then simulate npm publication from the identical bytes. Use a new output directory outside the checkout.

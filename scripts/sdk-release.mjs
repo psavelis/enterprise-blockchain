@@ -27,6 +27,7 @@ const root = fileURLToPath(new URL("../", import.meta.url));
 export const packageName = "@psavelis/enterprise-blockchain";
 const algorithm = "ml-dsa-87";
 const domain = "enterprise-blockchain:sdk-release/v2";
+const registry = "https://registry.npmjs.org";
 const sha384 = (bytes) => createHash("sha384").update(bytes).digest("hex");
 const run = (cmd, args, cwd = root, opts = {}) =>
   execFileSync(cmd, args, { cwd, stdio: "inherit", ...opts });
@@ -161,6 +162,75 @@ export function verifyArtifact(directory, policy) {
   assert.equal(bytes.length, manifest.size, "Tarball length mismatch");
   assert.equal(sha384(bytes), manifest.sha384, "Tarball digest mismatch");
   return { manifest, bytes };
+}
+
+export async function verifyRegistry(directory, policy, stagedDigest) {
+  const { manifest } = verifyArtifact(directory, policy);
+  assert.equal(
+    manifest.revision,
+    revision(),
+    "Checkout does not match approved release",
+  );
+  assert.equal(
+    manifest.sha384,
+    stagedDigest,
+    "Registry verification needs the exact digest accepted by staging",
+  );
+
+  const get = async (url) => {
+    const response = await fetch(url, {
+      cache: "no-store",
+      redirect: "error",
+      signal: AbortSignal.timeout(30_000),
+    });
+    assert.ok(
+      response.ok,
+      "Public npm registry returned HTTP " + response.status + " for " + url,
+    );
+    return response;
+  };
+  const metadata = await get(
+    registry +
+      "/" +
+      encodeURIComponent(packageName) +
+      "/" +
+      encodeURIComponent(manifest.version),
+  ).then((response) => response.json());
+  assert.equal(metadata.name, packageName, "Registry package mismatch");
+  assert.equal(metadata.version, manifest.version, "Registry version mismatch");
+  const tarball =
+    registry +
+    "/" +
+    packageName +
+    "/-/" +
+    manifest.filename.replace("psavelis-", "");
+  assert.equal(
+    metadata.dist?.tarball,
+    tarball,
+    "Unexpected registry tarball location",
+  );
+  const bytes = Buffer.from(
+    await get(tarball).then((response) => response.arrayBuffer()),
+  );
+  assert.equal(
+    bytes.length,
+    manifest.size,
+    "Registry tarball length differs from the signed manifest",
+  );
+  assert.equal(
+    sha384(bytes),
+    manifest.sha384,
+    "Registry tarball differs from the signed manifest",
+  );
+  const integrity =
+    "sha512-" + createHash("sha512").update(bytes).digest("base64");
+  assert.equal(
+    metadata.dist.integrity,
+    integrity,
+    "Registry SHA-512 integrity mismatch",
+  );
+
+  return { ...manifest, tarball, integrity };
 }
 
 function fromCommit(revision, path) {
@@ -362,7 +432,7 @@ export function stageOrPromote(
           "--ignore-scripts",
           "--access",
           "public",
-          "--registry=https://registry.npmjs.org",
+          "--registry=" + registry,
           ...(operation === "dry-run" ? ["--dry-run"] : []),
         ],
         isolated,
@@ -399,17 +469,26 @@ function main() {
       },
     );
   assert.ok(
-    ["stage", "install", "promote", "dry-run"].includes(op),
+    ["stage", "install", "promote", "dry-run", "verify-registry"].includes(op),
     "Unknown release operation",
   );
   assert.ok(
     process.env.SDK_RELEASE_POLICY,
     "Provision the release trust policy independently",
   );
+  const policy = JSON.parse(process.env.SDK_RELEASE_POLICY);
+  if (op === "verify-registry")
+    return verifyRegistry(
+      directory,
+      policy,
+      process.env.SDK_STAGED_SHA384,
+    ).then((receipt) =>
+      console.log(JSON.stringify({ operation: op, ...receipt })),
+    );
   const digest = stageOrPromote(
     op,
     directory,
-    JSON.parse(process.env.SDK_RELEASE_POLICY),
+    policy,
     process.env.SDK_STAGED_SHA384,
     destination,
   );
@@ -421,4 +500,4 @@ if (
   process.argv[1] &&
   import.meta.url === pathToFileURL(resolve(process.argv[1])).href
 )
-  main();
+  await main();
