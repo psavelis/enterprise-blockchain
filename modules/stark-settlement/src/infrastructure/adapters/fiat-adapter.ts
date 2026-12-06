@@ -15,6 +15,7 @@
 
 /* eslint-disable @typescript-eslint/require-await */
 
+import { requireCommercialPaymentProcess } from "../../../../shared/src/payment-process-profile.js";
 import { createHash } from "node:crypto";
 import type {
   NetTransfer,
@@ -62,6 +63,7 @@ export class FiatMockAdapter implements FiatSettlementPort {
     transfers: readonly NetTransfer[],
     blockProof: Tier2BlockProof,
   ): Promise<FiatSettlementResult> {
+    requireCommercialPaymentProcess("Fiat settlement simulator");
     // Compute proof commitment for RemittanceInformation
     const proofCommitment = ProofCommitment.create(
       blockProof.blockProofId,
@@ -266,6 +268,7 @@ export class MockFiatAdapter implements FiatSettlementPort {
     transfers: readonly NetTransfer[],
     blockProof: Tier2BlockProof,
   ): Promise<FiatSettlementResult> {
+    requireCommercialPaymentProcess("Fiat settlement simulator");
     const messageId = `MOCK-${this.messageCounter++}`;
     const now = new Date(this.clock.now());
     const settlementDate = new Date(now);

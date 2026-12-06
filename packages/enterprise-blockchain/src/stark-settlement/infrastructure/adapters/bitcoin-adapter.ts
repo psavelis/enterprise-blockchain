@@ -16,6 +16,7 @@
 
 /* eslint-disable @typescript-eslint/require-await, @typescript-eslint/no-unused-vars */
 
+import { requireCommercialPaymentProcess } from "../../../shared/payment-process-profile.js";
 import { createHash } from "node:crypto";
 import type {
   NetTransfer,
@@ -67,6 +68,7 @@ export class BitcoinTestnetAdapter implements BitcoinSettlementPort {
     transfers: readonly NetTransfer[],
     blockProof: Tier2BlockProof,
   ): Promise<BitcoinSettlementResult> {
+    requireCommercialPaymentProcess("Bitcoin settlement simulator");
     // Compute proof commitment for OP_RETURN
     const proofCommitment = ProofCommitment.create(
       blockProof.blockProofId,
@@ -249,6 +251,7 @@ export class MockBitcoinAdapter implements BitcoinSettlementPort {
     transfers: readonly NetTransfer[],
     blockProof: Tier2BlockProof,
   ): Promise<BitcoinSettlementResult> {
+    requireCommercialPaymentProcess("Bitcoin settlement simulator");
     this.blockHeight++;
 
     const result: BitcoinSettlementResult = {

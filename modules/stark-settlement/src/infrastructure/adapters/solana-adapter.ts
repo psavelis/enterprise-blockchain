@@ -16,6 +16,7 @@
 
 /* eslint-disable @typescript-eslint/require-await, @typescript-eslint/no-unused-vars */
 
+import { requireCommercialPaymentProcess } from "../../../../shared/src/payment-process-profile.js";
 import { createHash } from "node:crypto";
 import type {
   NetTransfer,
@@ -70,6 +71,7 @@ export class SolanaDevnetAdapter implements SolanaSettlementPort {
     transfers: readonly NetTransfer[],
     blockProof: Tier2BlockProof,
   ): Promise<SolanaSettlementResult> {
+    requireCommercialPaymentProcess("Solana settlement simulator");
     // Compute proof commitment for memo
     const proofCommitment = ProofCommitment.create(
       blockProof.blockProofId,
@@ -219,6 +221,7 @@ export class MockSolanaAdapter implements SolanaSettlementPort {
     transfers: readonly NetTransfer[],
     blockProof: Tier2BlockProof,
   ): Promise<SolanaSettlementResult> {
+    requireCommercialPaymentProcess("Solana settlement simulator");
     this.slot++;
 
     const result: SolanaSettlementResult = {
