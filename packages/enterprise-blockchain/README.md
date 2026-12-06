@@ -28,6 +28,19 @@ const decrypted = kem.decapsulate(ciphertext, secretKey, "ml-kem-768");
 
 The commercial payment examples use X25519 with ML-KEM-768 and ML-DSA-65. The opt-in strict staging profile uses ML-KEM-1024, ML-DSA-87, AES-256-GCM and SHA-384 with mutually authenticated TLS 1.3. Verify the signed archive from the approved revision and follow the installation and migration instructions before enabling settlement. The strict path refuses unqualified Fabric, Besu and Corda links. The Bitcoin, Solana and fiat adapters simulate settlement. [SDK migration](https://github.com/psavelis/enterprise-blockchain/blob/main/docs/security/sdk-production-readiness.md) · [Signed release instructions](https://github.com/psavelis/enterprise-blockchain/blob/main/docs/security/sdk-release-staging.md)
 
+For the strict Node.js transport, import the client and listener from the published subpath. Each hop needs operator-provisioned ML-DSA-87 leaf and trust anchor files, a sibling private key and a current CRL. Use separately enrolled peers for both legs of a relay.
+
+```typescript
+import {
+  startStrictPaymentIngress,
+  startStrictPaymentReceiver,
+  sendStrictPayment,
+  type StrictPaymentHop,
+} from "@psavelis/enterprise-blockchain/payment-transport";
+```
+
+The tested runtime is Node 24.18.0 with MLKEM1024 and a compatible OpenSSL CLI for certificate validation. The receiver callback verifies application authorization and decides settlement. See the [staging transport runbook](https://github.com/psavelis/enterprise-blockchain/blob/main/docs/security/cnsa-payment-staging.md) for trust and revocation configuration.
+
 ## Industry Use Cases
 
 ### 1. Post-Quantum Key Exchange (ML-KEM-768)

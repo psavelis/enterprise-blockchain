@@ -10,7 +10,7 @@ import type { AddressInfo } from "node:net";
 import { testCustody } from "./fixtures/staging-custody-fixture.js";
 import { signStagingApproval } from "./fixtures/staging-fixture-sdk.js";
 import { runStagingPayment } from "../examples/quantum-safe-payment/staging.js";
-import type { PaymentHop } from "../examples/quantum-safe-payment/staging-transport.js";
+import type { StrictPaymentHop as PaymentHop } from "../packages/enterprise-blockchain/src/integrations/shared/payment-transport.js";
 const run = promisify(execFile);
 test("staging CLI credits eight authorized payments through the ingress and its separately trusted backend", async () => {
   const dir = mkdtempSync(join(tmpdir(), "pay-load-"));
