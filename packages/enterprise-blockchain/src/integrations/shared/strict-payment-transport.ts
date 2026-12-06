@@ -2,6 +2,9 @@ import { X509Certificate, constants, createHash } from "node:crypto";
 import { execFile } from "node:child_process";
 import { once } from "node:events";
 import { readFileSync } from "node:fs";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   connect,
   createServer,
@@ -27,7 +30,7 @@ const cipher = "TLS_AES_256_GCM_SHA384";
 const deadlineMs = 15000;
 const openssl = () => process.env.PAYMENT_OPENSSL ?? "openssl";
 
-function credentials(hop: StrictPaymentHop): SecureContextOptions {
+function credentials(hop: StrictPaymentHop) {
   if (
     hop.profile !== "cnsa-2.0" ||
     !hop.peerName ||
@@ -43,8 +46,11 @@ function credentials(hop: StrictPaymentHop): SecureContextOptions {
   const cert = readFileSync(hop.certFile, "utf8");
   // This deployment profile uses one direct issuer per hop. A chain with an
   // intermediate needs its own status distribution and path validation policy.
-  for (const pem of [ca, cert]) {
-    const x509 = new X509Certificate(pem);
+  const anchor = new X509Certificate(ca);
+  for (const [pem, x509] of [
+    [ca, anchor],
+    [cert, new X509Certificate(cert)],
+  ] as const) {
     if (
       pem.match(/-----BEGIN CERTIFICATE-----/g)?.length !== 1 ||
       x509.publicKey.asymmetricKeyType !== "ml-dsa-87"
@@ -53,7 +59,7 @@ function credentials(hop: StrictPaymentHop): SecureContextOptions {
         "Strict payment requires one ML-DSA-87 certificate and a direct ML-DSA-87 trust anchor",
       );
   }
-  return {
+  const context: SecureContextOptions = {
     ca,
     cert,
     key: readFileSync(hop.keyFile),
@@ -64,21 +70,24 @@ function credentials(hop: StrictPaymentHop): SecureContextOptions {
     sigalgs: "mldsa87",
     secureOptions: constants.SSL_OP_NO_TICKET,
   };
+  return { anchor, context };
 }
 
 async function verifyPeer(
   socket: TLSSocket,
   hop: StrictPaymentHop,
+  anchor: X509Certificate,
   purpose: "sslclient" | "sslserver",
 ) {
   const peer = socket.getPeerX509Certificate();
-  const anchor = new X509Certificate(readFileSync(hop.caFile));
+  const local = socket.getX509Certificate();
   if (
     !socket.authorized ||
     socket.isSessionReused() ||
     socket.getProtocol() !== "TLSv1.3" ||
     socket.getCipher().standardName !== cipher ||
     !peer ||
+    !local ||
     peer.ca ||
     peer.publicKey.asymmetricKeyType !== "ml-dsa-87" ||
     !anchor.ca ||
@@ -89,42 +98,59 @@ async function verifyPeer(
   ) {
     throw new Error("Strict payment channel or peer identity refused");
   }
-  // OpenSSL reads the current signed CRL on each payment, including on a
-  // listener that was started before revocation. Missing and expired CRLs fail.
-  await new Promise<void>((resolve, reject) => {
-    const child = execFile(
-      openssl(),
-      [
-        "verify",
-        "-trusted",
-        hop.caFile,
-        "-no-CAfile",
-        "-no-CApath",
-        "-no-CAstore",
-        "-verify_depth",
-        "0",
-        "-purpose",
-        purpose,
-        "-x509_strict",
-        "-check_ss_sig",
-        "-CRLfile",
-        hop.crlFile,
-        "-crl_check",
-      ],
-      { timeout: 4000, maxBuffer: 8192 },
-      (error) => {
-        if (error)
-          reject(
-            new Error("Strict certificate path or status refused", {
-              cause: error,
-            }),
-          );
-        else resolve();
-      },
+  // Refuse an in-place issuer change until the listener is fenced and restarted.
+  // Read status on every payment so an atomic CRL replacement takes effect.
+  const provisioned = new X509Certificate(await readFile(hop.caFile));
+  if (!provisioned.raw.equals(anchor.raw))
+    throw new Error(
+      "Strict payment trust anchor changed during listener lifetime",
     );
-    child.stdin?.on("error", reject);
-    child.stdin?.end(peer.toString());
-  });
+  const crl = await readFile(hop.crlFile);
+  const directory = await mkdtemp(join(tmpdir(), "payment-trust-"));
+  try {
+    // Verify the exact anchor and CRL reported in the audit event. The operator
+    // may replace the public source files while OpenSSL runs.
+    const caFile = join(directory, "anchor.pem");
+    const crlFile = join(directory, "status.crl");
+    await writeFile(caFile, anchor.toString(), { mode: 0o600 });
+    await writeFile(crlFile, crl, { mode: 0o600 });
+    await new Promise<void>((resolve, reject) => {
+      const child = execFile(
+        openssl(),
+        [
+          "verify",
+          "-trusted",
+          caFile,
+          "-no-CAfile",
+          "-no-CApath",
+          "-no-CAstore",
+          "-verify_depth",
+          "0",
+          "-purpose",
+          purpose,
+          "-x509_strict",
+          "-check_ss_sig",
+          "-CRLfile",
+          crlFile,
+          "-crl_check",
+        ],
+        { timeout: 4000, maxBuffer: 8192 },
+        (error) => {
+          if (error)
+            reject(
+              new Error("Strict certificate path or status refused", {
+                cause: error,
+              }),
+            );
+          else resolve();
+        },
+      );
+      child.stdin?.on("error", reject);
+      child.stdin?.end(peer.toString());
+    });
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
   // A successful TLS 1.3 handshake with exactly one locally enabled group
   // establishes the group on runtimes without a negotiated-group accessor.
   const digest = (der: Buffer) =>
@@ -137,8 +163,6 @@ async function verifyPeer(
       localPort: socket.localPort,
       remoteAddress: socket.remoteAddress,
       remotePort: socket.remotePort,
-      // The verifier opens this operator-provisioned status file for this
-      // transaction. Atomic rotation can replace the contents at the same path.
       crlFile: hop.crlFile,
       purpose,
       runtime: process.version,
@@ -147,8 +171,10 @@ async function verifyPeer(
       protocol: socket.getProtocol(),
       group,
       cipher: socket.getCipher().standardName,
+      localSha384: digest(local.raw),
       peerSha384: digest(peer.raw),
       anchorSha384: digest(anchor.raw),
+      crlSha384: digest(crl),
       status: "current-signed-crl",
     }),
   );
@@ -208,8 +234,9 @@ export async function sendStrictPayment(
   envelope: unknown,
 ): Promise<unknown> {
   const frame = encodeFrame(envelope);
+  const { anchor, context } = credentials(hop);
   const socket = connect({
-    ...credentials(hop),
+    ...context,
     host: hop.host,
     port: hop.port,
     servername: hop.peerName,
@@ -218,7 +245,7 @@ export async function sendStrictPayment(
   deadline(socket);
   try {
     await once(socket, "secureConnect");
-    await verifyPeer(socket, hop, "sslserver");
+    await verifyPeer(socket, hop, anchor, "sslserver");
     socket.write(frame);
     return await readFrame(socket);
   } finally {
@@ -231,9 +258,10 @@ export async function startStrictPaymentReceiver(
   hop: StrictPaymentHop,
   receive: (envelope: unknown) => Promise<unknown>,
 ) {
+  const { anchor, context } = credentials(hop);
   const server = createServer(
     {
-      ...credentials(hop),
+      ...context,
       requestCert: true,
       rejectUnauthorized: true,
       handshakeTimeout: deadlineMs,
@@ -242,7 +270,7 @@ export async function startStrictPaymentReceiver(
       deadline(socket);
       void (async () => {
         try {
-          await verifyPeer(socket, hop, "sslclient");
+          await verifyPeer(socket, hop, anchor, "sslclient");
           const payload = await readFrame(socket);
           socket.end(encodeFrame(await receive(payload)));
         } catch (error) {

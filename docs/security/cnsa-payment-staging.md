@@ -25,6 +25,17 @@ Capture both sides of each successful connection from the same run. A leaf or ro
 
 The 256 KiB limit applies to the UTF-8 JSON frame body on both TLS connections. The four-byte length prefix is additional. Record separate throughput for framed transport and full payment authorization. Report workload, concurrency, environment and observed runtime alongside any rate. Physical custody, inter-site bandwidth and live ledger confirmation require operator measurements.
 
+## Rotate TLS leaves and direct issuers
+
+Use separate issuer, identity and revocation files for the sender-to-ingress and ingress-to-receiver hops. Keep an approved mapping of enrolled DNS names and TLS client or server purposes for all four endpoints. Record the leaf, issuer and signed CRL fingerprints, validity windows, key custody, provider versions and approval for each generation.
+
+1. Provision replacement leaves and keys using the same enrolled name and TLS purpose. Validate each replacement against its approved direct issuer and signed current CRL. Use a new directory for each issuer generation so its CA, leaves and CRL are distributed together.
+2. Stop admission at the ingress, drain existing requests and reconcile committed payments. When changing a leaf or issuer, close the affected SDK listeners and wait for closure before reopening. Keep the same fenced receiver database and nonce history. A direct issuer change requires a coordinated update of both peers on the affected hop. The listener refuses an in-place replacement of its trust anchor.
+3. Publish signed current CRLs via atomic replacement of the configured status file. CRL-only changes take effect on the next payment connection without listener restart. Protect status distribution against replay of superseded but still-valid CRLs and monitor expiry and publication on each hop. Use the approved recovery or replacement issuer if an issuer is compromised.
+4. Start the receiver with its replacement credentials, then start the ingress with the separately enrolled inbound and outbound credentials. Before reopening admission, submit synthetic approved payments through both hops and compare all four endpoint leaf, issuer and CRL SHA-384 values with the approved generation. Confirm both TLS peers reject retired identities, and compare the balances and receipts before and after replay of a committed instruction. Keep admission closed while a validation or reconciliation check fails.
+
+The SDK records the local and peer leaf fingerprints, the pinned issuer and the exact CRL bytes used by the OpenSSL verifier. The signed SDK acceptance drill replaces all four leaves, changes both issuers, rejects retired credentials, and verifies the original receipt and balance after replay. It uses temporary loopback certificates. Repeat the drill against the operator's PKI, approved status distribution and partner boundaries before production approval.
+
 ## Recorded local acceptance, 2026-12-05
 
 Graph Saber run `db37ad50-4d5a-4d3f-8b0f-3e0f7c3997ed` exercised source revision `8855d7d2a8a249a507ba8b5d4254e96350cb0492`. Recover it with `gsx --logs db37ad50-4d5a-4d3f-8b0f-3e0f7c3997ed --node tls --stream stdout` in the originating checkout. The following SHA-384 fingerprints come from the two-hop topology test in that run. The E2E settlement test generated its own pair of roots. The test fixture supplies the full certificate and listener configuration. [Fixture source](../../examples/quantum-safe-payment/staging-transport-check.mjs)

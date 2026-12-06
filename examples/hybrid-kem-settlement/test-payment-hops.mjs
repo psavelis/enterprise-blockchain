@@ -1,3 +1,4 @@
+import { renameSync } from "node:fs";
 import { join } from "node:path";
 import { testCertificateAuthority } from "./test-certificate-authority.mjs";
 
@@ -20,13 +21,11 @@ export function createTestPaymentHops(directory) {
       crlFile: join(directory, ca + ".crl"),
     };
   }
-  for (const [ca, client, service] of [
+  const pairs = [
     ["edge", "sender", "ingress"],
     ["internal", "proxy", "receiver"],
-  ]) {
-    createCa(ca);
-    issue(ca, client, client + ".test", "clientAuth");
-    issue(ca, service, service + ".test", "serverAuth");
+  ];
+  function publishCrl(ca) {
     openssl(
       "ca",
       "-batch",
@@ -34,14 +33,42 @@ export function createTestPaymentHops(directory) {
       ca + ".cnf",
       "-gencrl",
       "-out",
-      ca + ".crl",
+      ca + ".crl.next",
     );
+    renameSync(join(directory, ca + ".crl.next"), join(directory, ca + ".crl"));
   }
+  function issueHops(suffix) {
+    for (const [ca, client, service] of pairs) {
+      issue(ca, client + suffix, client + ".test", "clientAuth");
+      issue(ca, service + suffix, service + ".test", "serverAuth");
+    }
+    return {
+      sender: makeHop("edge", "sender" + suffix, "ingress"),
+      ingressInbound: makeHop("edge", "ingress" + suffix, "sender"),
+      ingressOutbound: makeHop("internal", "proxy" + suffix, "receiver"),
+      receiver: makeHop("internal", "receiver" + suffix, "proxy"),
+    };
+  }
+  for (const [ca] of pairs) createCa(ca);
+  const original = issueHops("");
+  for (const [ca] of pairs) publishCrl(ca);
   return {
-    sender: makeHop("edge", "sender", "ingress"),
-    ingressInbound: makeHop("edge", "ingress", "sender"),
-    ingressOutbound: makeHop("internal", "proxy", "receiver"),
-    receiver: makeHop("internal", "receiver", "proxy"),
+    ...original,
     openssl,
+    renewLeaves: () => issueHops("-renewed"),
+    revokeOriginalLeaves() {
+      for (const [ca, client, service] of pairs) {
+        for (const leaf of [client, service])
+          openssl(
+            "ca",
+            "-batch",
+            "-config",
+            ca + ".cnf",
+            "-revoke",
+            leaf + ".pem",
+          );
+        publishCrl(ca);
+      }
+    },
   };
 }
