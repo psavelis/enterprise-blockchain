@@ -16,7 +16,32 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  preflight:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24.18.0"
+      - name: Verify the protected SDK release path
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          node scripts/sdk-release-approvals.mjs > "$RUNNER_TEMP/sdk-release-approvals.json"
+          cat "$RUNNER_TEMP/sdk-release-approvals.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sdk-release-approvals
+          path: ${{ runner.temp }}/sdk-release-approvals.json
+          if-no-files-found: error
+
   build:
+    needs: preflight
     runs-on: ubuntu-latest
     outputs:
       revision: ${{ steps.pack.outputs.revision }}
@@ -31,7 +56,7 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run verify
-      - run: node --test tests/release/sdk-release.test.mjs
+      - run: node --test tests/release/*.test.mjs
       - id: pack
         name: Build and pack the SDK
         run: node scripts/sdk-release.mjs pack "$RUNNER_TEMP/sdk"
@@ -45,6 +70,9 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     environment: sdk-release-signing
+    permissions:
+      contents: read
+      actions: read
     steps:
       - uses: actions/checkout@v6
         with:
@@ -56,6 +84,10 @@ jobs:
         with:
           name: sdk-unsigned
           path: ${{ runner.temp }}/sdk
+      - name: Recheck SDK release approvals
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/sdk-release-approvals.mjs
       - run: node scripts/sdk-release.mjs sign "$RUNNER_TEMP/sdk"
         env:
           SDK_BUILT_REVISION: ${{ needs.build.outputs.revision }}
@@ -110,6 +142,9 @@ jobs:
     needs: stage
     runs-on: ubuntu-latest
     environment: sdk-promotion
+    permissions:
+      contents: read
+      actions: read
     steps:
       - uses: actions/checkout@v6
         with:
@@ -122,6 +157,10 @@ jobs:
         with:
           name: sdk-signed
           path: ${{ runner.temp }}/sdk
+      - name: Recheck SDK release approvals
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/sdk-release-approvals.mjs
       - name: Reverify staging digest and simulate publication
         if: inputs.dry_run
         env:
@@ -170,6 +209,9 @@ jobs:
     needs: [stage, verify-registry]
     runs-on: ubuntu-latest
     environment: sdk-promotion
+    permissions:
+      contents: read
+      actions: read
     steps:
       - uses: actions/checkout@v6
         with:
@@ -182,6 +224,10 @@ jobs:
         with:
           name: sdk-signed
           path: ${{ runner.temp }}/sdk
+      - name: Recheck SDK release approvals
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/sdk-release-approvals.mjs
       - name: Reverify the public tarball and advance npm latest
         env:
           SDK_RELEASE_POLICY: ${{ vars.SDK_RELEASE_POLICY }}

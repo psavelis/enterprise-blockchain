@@ -44,7 +44,7 @@ jobs:
           SDK_TEST_OFFLINE_PROMOTION: "1"
         run: |
           set -o pipefail
-          node --test tests/release/sdk-release.test.mjs | tee "$RUNNER_TEMP/payment-evidence/trust.log"
+          node --test tests/release/*.test.mjs | tee "$RUNNER_TEMP/payment-evidence/trust.log"
           npm run example:cnsa-payment-release -- "$RUNNER_TEMP/test-release" | tee "$RUNNER_TEMP/payment-evidence/release.log"
       - name: Check custody, receiver restart and posting
         run: |
