@@ -1,12 +1,21 @@
 import { execFileSync } from "node:child_process";
-import { createHash, randomBytes } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import { lstatSync } from "node:fs";
 import { dirname, isAbsolute } from "node:path";
-import { ML_DSA_SIZES, MlDsaSigner } from "./dsa.js";
+import { ML_DSA_SIZES } from "./dsa.js";
 import { sealCnsaPayment } from "./cnsa-payment.js";
-import type { BankKey, BankKeyDirectory, BankKeyPurpose } from "./bank-keys.js";
+import type { BankKeyDirectory, BankKeyPurpose } from "./bank-keys.js";
+import {
+  custodyRequest,
+  verifyManagedCustodyReceipt,
+  verifyManagedOfficerSignature,
+  type ManagedCustodyReceipt,
+  type ManagedCustodyRequest,
+  type ManagedCustodyTrust,
+} from "./managed-custody-evidence.js";
 import {
   encodeStagingApproval,
+  stagingOfficerTrust,
   stagingPaymentOrder,
   STAGING_PROFILE,
   type StagingInstruction,
@@ -31,59 +40,21 @@ export interface StagingProvider {
     handle: string,
     bytes: Uint8Array,
   ): Uint8Array;
+  signAttestedApproval?(
+    handle: string,
+    bytes: Uint8Array,
+    approved: ManagedCustodyTrust,
+  ): { result: Uint8Array; receipt: ManagedCustodyReceipt };
   decapsulateCnsaPayment(handle: string, ciphertext: Uint8Array): Uint8Array;
 }
 
-export interface ManagedCustodyIdentity {
-  readonly deviceId: string;
-  readonly firmware: string;
-}
-
-export interface ManagedCustodyTrust extends ManagedCustodyIdentity {
-  /** Independently enrolled raw ML-DSA-87 attestation public key. */
-  readonly publicKey: Uint8Array;
-}
-
-export interface ManagedCustodyRequest {
-  readonly operation: "sign" | "decapsulate";
-  readonly subject: string;
-  readonly purpose: BankKeyPurpose;
-  readonly handle: string;
-  readonly algorithm: BankKey["algorithm"];
-  readonly keyRevision: number;
-  readonly publicKeySha384: string;
-  readonly attestationNonce: string;
-  readonly input: string;
-}
-
-const receiptSigner = new MlDsaSigner();
-const sha384 = (bytes: Uint8Array) =>
-  createHash("sha384").update(bytes).digest("hex");
-
-/** Canonical bytes for a custody agent's detached operation receipt. */
-export function encodeManagedCustodyReceipt(
-  identity: ManagedCustodyIdentity,
-  request: ManagedCustodyRequest,
-  output: Uint8Array,
-): Buffer {
-  return Buffer.from(
-    JSON.stringify([
-      "managed-custody-operation/v1",
-      identity.deviceId,
-      identity.firmware,
-      request.attestationNonce,
-      request.subject,
-      request.operation,
-      request.purpose,
-      request.handle,
-      request.algorithm,
-      request.keyRevision,
-      request.publicKeySha384,
-      sha384(Buffer.from(request.input, "base64")),
-      sha384(output),
-    ]),
-  );
-}
+export { encodeManagedCustodyReceipt } from "./managed-custody-evidence.js";
+export type {
+  ManagedCustodyIdentity,
+  ManagedCustodyReceipt,
+  ManagedCustodyRequest,
+  ManagedCustodyTrust,
+} from "./managed-custody-evidence.js";
 
 /** The socket belongs to the bank's authenticated local managed-custody agent.
  * Operations carry opaque handles. The bridge must enforce its OS principal's
@@ -127,6 +98,7 @@ export class ManagedBankProvider implements StagingProvider {
     operation: ManagedCustodyRequest["operation"],
     bytes: Uint8Array,
     size: number,
+    approved?: ManagedCustodyTrust,
   ) {
     const directory = this.directory();
     if (directory.profile !== STAGING_PROFILE)
@@ -135,17 +107,21 @@ export class ManagedBankProvider implements StagingProvider {
     const publicKey = Buffer.from(key.publicKey, "base64");
     if (publicKey.equals(this.#trust.publicKey))
       throw new Error("Custody attestation requires a separate key");
-    const request: ManagedCustodyRequest = {
+    if (
+      approved &&
+      (approved.deviceId !== this.#trust.deviceId ||
+        approved.firmware !== this.#trust.firmware ||
+        !Buffer.from(approved.publicKey).equals(this.#trust.publicKey))
+    )
+      throw new Error(
+        "Custody authority differs from the signed officer roster",
+      );
+    const request = custodyRequest(
+      key,
       operation,
-      subject: this.subject,
-      purpose,
-      handle,
-      algorithm: key.algorithm,
-      keyRevision: key.revision,
-      publicKeySha384: sha384(publicKey),
-      attestationNonce: randomBytes(32).toString("hex"),
-      input: Buffer.from(bytes).toString("base64"),
-    };
+      bytes,
+      randomBytes(32).toString("hex"),
+    );
     try {
       const path = lstatSync(this.socket),
         parent = lstatSync(dirname(this.socket));
@@ -204,21 +180,24 @@ export class ManagedBankProvider implements StagingProvider {
       )
         throw new Error("Missing or unapproved custody evidence");
       const result = Buffer.from(reply.result, "base64");
-      const signature = Buffer.from(proof.signature, "base64");
       if (
         result.length !== size ||
         result.toString("base64") !== reply.result ||
-        signature.length !== ML_DSA_SIZES["ml-dsa-87"].signature ||
-        signature.toString("base64") !== proof.signature ||
-        !receiptSigner.verify(
-          encodeManagedCustodyReceipt(this.#trust, request, result),
-          signature,
-          this.#trust.publicKey,
-          "ml-dsa-87",
+        !verifyManagedCustodyReceipt(
+          this.#trust,
+          request,
+          result,
+          proof.signature,
         )
       )
         throw new Error("Invalid custody result or operation receipt");
-      return result;
+      return {
+        result,
+        receipt: {
+          nonce: request.attestationNonce,
+          signature: proof.signature,
+        },
+      };
     } catch {
       throw new Error("Managed custody unavailable or invalid result");
     }
@@ -230,6 +209,20 @@ export class ManagedBankProvider implements StagingProvider {
       "sign",
       bytes,
       ML_DSA_SIZES["ml-dsa-87"].signature,
+    ).result;
+  }
+  signAttestedApproval(
+    handle: string,
+    bytes: Uint8Array,
+    approved: ManagedCustodyTrust,
+  ) {
+    return this.operation(
+      "officer-approval",
+      handle,
+      "sign",
+      bytes,
+      ML_DSA_SIZES["ml-dsa-87"].signature,
+      approved,
     );
   }
   decapsulateCnsaPayment(handle: string, bytes: Uint8Array) {
@@ -239,7 +232,7 @@ export class ManagedBankProvider implements StagingProvider {
       "decapsulate",
       bytes,
       32,
-    );
+    ).result;
   }
 }
 export function signStagingApproval(
@@ -258,20 +251,23 @@ export function signStagingApproval(
     member,
     stagingPaymentOrder(instruction),
   );
-  const signature = provider.sign("officer-approval", key.handle, bytes);
-  if (
-    !new MlDsaSigner().verify(
-      bytes,
-      signature,
-      Buffer.from(key.publicKey, "base64"),
-      "ml-dsa-87",
-    )
-  )
-    throw new Error("Managed signing key mismatch");
+  const trust = stagingOfficerTrust(member);
+  if (!provider.signAttestedApproval)
+    throw new Error("Officer provider must supply an attested approval");
+  const { result, receipt } = provider.signAttestedApproval(
+    key.handle,
+    bytes,
+    trust,
+  );
+  const signature = Buffer.from(result).toString("base64");
+  if (!verifyManagedOfficerSignature(trust, key, bytes, signature, receipt))
+    throw new Error("Managed officer approval refused");
   return {
-    ...member,
+    subject: member.subject,
+    handle: member.handle,
     policyRevision: policy.revision,
-    signature: Buffer.from(signature).toString("base64"),
+    signature,
+    custodyReceipt: receipt,
   };
 }
 export function createStagingEnvelope(

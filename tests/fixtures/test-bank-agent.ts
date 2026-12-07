@@ -31,10 +31,13 @@ type Fault = {
   subject: string;
   kind?: FixtureCustodyFault;
   purpose?: BankKeyPurpose;
+  rotateAttestation?: true;
 };
 let selectedFault: Fault | undefined;
+const attestationRotations = new Map<string, () => void>();
 process.on("message", (message: Fault) => {
-  selectedFault = message;
+  if (message.rotateAttestation) attestationRotations.get(message.subject)!();
+  else selectedFault = message;
   process.send?.("configured");
 });
 for (const [subject, purposes] of Object.entries(subjects)) {
@@ -47,7 +50,7 @@ for (const [subject, purposes] of Object.entries(subjects)) {
     subject,
   );
   const identity = { deviceId, firmware };
-  const attestationKey = dsa.generateKeyPair("ml-dsa-87");
+  let attestationKey = dsa.generateKeyPair("ml-dsa-87");
   writeFileSync(publicKeyFile, attestationKey.publicKey);
   let previous:
     | {
@@ -55,6 +58,11 @@ for (const [subject, purposes] of Object.entries(subjects)) {
         attestation: { deviceId: string; firmware: string; signature: string };
       }
     | undefined;
+  attestationRotations.set(subject, () => {
+    attestationKey = dsa.generateKeyPair("ml-dsa-87");
+    writeFileSync(publicKeyFile, attestationKey.publicKey);
+    previous = undefined;
+  });
   for (const purpose of purposes) {
     const isKem = purpose === "envelope-decryption";
     for (let rev = 0; rev < 2; rev++) {

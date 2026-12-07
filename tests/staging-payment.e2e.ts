@@ -25,6 +25,9 @@ import type { AddressInfo } from "node:net";
 import { testCustody } from "./fixtures/staging-custody-fixture.js";
 import {
   archiveCnsaPayment,
+  createStagingBackup,
+  readStagingRecoveryStateSha384,
+  restoreStagingBackup,
   readCnsaPaymentArchive,
   rekeyCnsaPaymentArchive,
   createStagingEnvelope,
@@ -219,7 +222,7 @@ test("the SDK refuses missing, replayed or mismatched custody evidence before se
       );
       assert.throws(
         () => signStagingApproval(fx.store, officer, fx.instruction),
-        /Managed custody unavailable or invalid result/,
+        /Custody authority differs from the signed officer roster/,
       );
     }
 
@@ -243,6 +246,117 @@ test("the SDK refuses missing, replayed or mismatched custody evidence before se
   } finally {
     fx.close();
     rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("strict settlement verifies every officer's enrolled custody receipt through roster migration and attestation key rotation", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pay-quorum-"));
+  const fx = await testCustody(dir, true);
+  try {
+    const { instruction } = fx;
+    const sender = fx.provider("sender");
+    const receiver = fx.provider("receiver");
+    const approve = (subject: string) =>
+      signStagingApproval(fx.store, fx.provider(subject), instruction);
+    assert.equal(fx.store.policy().revision, 1);
+    assert.throws(
+      () => approve("risk"),
+      /registrar-enrolled custody authority/,
+    );
+    assert.throws(
+      () =>
+        fx.rotate(fx.officers, 2, (subject) => ({
+          ...fx.officerCustody(subject),
+          publicKey: fx.officerCustody("risk").publicKey,
+        })),
+      /Independent officer signing and attestation keys required/,
+    );
+    fx.rotate(fx.officers, 2);
+    const oldApprovals = fx.officers.map(approve);
+    const receive = (approvals: readonly unknown[]) =>
+      receiveStagingEnvelope(
+        fx.store,
+        receiver,
+        "sender",
+        createStagingEnvelope(fx.store, sender, {
+          instruction,
+          approvals: approvals as Parameters<
+            typeof createStagingEnvelope
+          >[2]["approvals"],
+        }),
+      );
+    const [first, ...remaining] = oldApprovals;
+    assert.throws(
+      () => receive([{ ...first, custodyReceipt: undefined }, ...remaining]),
+      /Officer approval refused/,
+    );
+    assert.throws(
+      () =>
+        receive([
+          { ...first, custodyReceipt: remaining[0]!.custodyReceipt },
+          ...remaining,
+        ]),
+      /Officer approval refused/,
+    );
+    assert.equal(fx.store.balance(instruction.beneficiary), 0);
+
+    const registrar = readFileSync(join(dir, "registrar.pub"));
+    const previousSnapshot = join(dir, "before-attestation-rotation.sqlite");
+    const previousDigest = await createStagingBackup(
+      fx.file,
+      previousSnapshot,
+      registrar,
+    );
+    const previousTrust = fx.officerCustody("risk");
+    await fx.rotateAttestation("risk");
+    assert.notEqual(
+      fx.officerCustody("risk").publicKey,
+      previousTrust.publicKey,
+    );
+    assert.throws(
+      () => approve("risk"),
+      /Custody authority differs from the signed officer roster/,
+    );
+    fx.rotate(fx.officers, 3);
+    const approvedState = readStagingRecoveryStateSha384(fx.file, registrar);
+    const restored = join(dir, "current-custody-roster.sqlite");
+    await assert.rejects(
+      restoreStagingBackup(
+        previousSnapshot,
+        restored,
+        registrar,
+        previousDigest,
+        approvedState,
+      ),
+      /approved settlement state/,
+    );
+    const currentSnapshot = join(dir, "after-attestation-rotation.sqlite");
+    const currentDigest = await createStagingBackup(
+      fx.file,
+      currentSnapshot,
+      registrar,
+    );
+    await restoreStagingBackup(
+      currentSnapshot,
+      restored,
+      registrar,
+      currentDigest,
+      approvedState,
+    );
+    fx.restart(restored);
+    assert.equal(
+      fx.store.policy().officers[0]?.custody?.publicKey,
+      fx.officerCustody("risk").publicKey,
+    );
+    assert.throws(() => receive(oldApprovals), /Officer approval refused/);
+    assert.equal(fx.store.balance(instruction.beneficiary), 0);
+    const fresh = fx.officers.map(approve);
+    const posted = receive(fresh);
+    assert.equal(receive(fresh).receipt, posted.receipt);
+    assert.equal(fx.store.balance(instruction.beneficiary), instruction.cents);
+  } finally {
+    fx.close();
+    rmSync(dir, { recursive: true, force: true });
   }
 });
 

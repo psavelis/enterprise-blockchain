@@ -1,4 +1,5 @@
 import { once } from "node:events";
+import { DatabaseSync } from "node:sqlite";
 import { fork } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -21,7 +22,7 @@ import {
   type StagingInstruction,
   type StagingPolicy,
 } from "./staging-fixture-sdk.js";
-export async function testCustody(dir: string) {
+export async function testCustody(dir: string, legacyRoster = false) {
   const bridge = fork(
     fileURLToPath(new URL("./test-bank-agent.ts", import.meta.url)),
     [dir],
@@ -69,20 +70,59 @@ export async function testCustody(dir: string) {
     if (entry === key(entry.subject, 0, entry.purpose)) enroll(entry);
   }
   const officers = ["risk", "payments", "audit"];
-  const rotate = (members: string[], revision: number) => {
+  const officerCustody = (subject: string) => {
+    const { deviceId, firmware, publicKey } = fixtureCustodyTrust(dir, subject);
+    return { deviceId, firmware, publicKey: publicKey.toString("base64") };
+  };
+  const policySignature = (policy: StagingPolicy) =>
+    Buffer.from(
+      dsa.sign(encodeStagingPolicy(policy), root.secretKey, "ml-dsa-87")
+        .signature,
+    ).toString("base64");
+  const rotate = (
+    members: string[],
+    revision: number,
+    custody = officerCustody,
+  ) => {
     const policy: StagingPolicy = {
       revision,
-      officers: members.map((s) => ({ subject: s, handle: key(s).handle })),
+      officers: members.map((subject) => ({
+        subject,
+        handle: key(subject).handle,
+        custody: custody(subject),
+      })),
     };
-    store.setPolicy(
-      policy,
-      Buffer.from(
-        dsa.sign(encodeStagingPolicy(policy), root.secretKey, "ml-dsa-87")
-          .signature,
-      ).toString("base64"),
-    );
+    store.setPolicy(policy, policySignature(policy));
   };
-  rotate(officers, 1);
+  if (legacyRoster) {
+    // Model an existing database written before custody requirements were added to rosters.
+    const policy = {
+      revision: 1,
+      officers: officers.map((subject) => ({
+        subject,
+        handle: key(subject).handle,
+      })),
+    };
+    const db = new DatabaseSync(file);
+    try {
+      db.prepare("INSERT INTO st_policy VALUES(?,?,?)").run(
+        1,
+        JSON.stringify(policy),
+        policySignature(policy),
+      );
+    } finally {
+      db.close();
+    }
+  } else {
+    rotate(officers, 1);
+  }
+  async function configureAgent(message: object) {
+    const ack = once(bridge, "message");
+    bridge.send(message);
+    const [status] = (await ack) as [unknown];
+    if (status !== "configured")
+      throw new Error("Custody fixture was not configured");
+  }
   const open = (account: StagingAccount) =>
     store.openAccount(
       account,
@@ -130,17 +170,14 @@ export async function testCustody(dir: string) {
     },
     custodyConfig: (subject: string) => fixtureCustodyConfig(dir, subject),
     custodyTrust: (subject: string) => fixtureCustodyTrust(dir, subject),
-    async fault(
+    officerCustody,
+    rotateAttestation: (subject: string) =>
+      configureAgent({ subject, rotateAttestation: true }),
+    fault: (
       subject: string,
       kind?: FixtureCustodyFault,
       purpose?: BankKeyPurpose,
-    ) {
-      const ack = once(bridge, "message");
-      bridge.send({ subject, kind, purpose });
-      const [status] = (await ack) as [unknown];
-      if (status !== "configured")
-        throw new Error("Custody test fault was not configured");
-    },
+    ) => configureAgent({ subject, kind, purpose }),
     instruction,
     enroll,
     rotate,

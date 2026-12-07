@@ -41,6 +41,12 @@ The sender's source account has its subject as both account ID and owner. The be
 
 SDK senders call `verifyStagingReceipt(directory, instruction, reply)` with a current, independently provisioned CNSA directory. The CLI uses its replica of the registrar-signed enrollment journal and prints the verified receipt identifier. The acknowledgement establishes the receiver's local staging posting. Obtain production rail authorization and finality evidence from the designated partner.
 
+## Enroll each officer's custody authority
+
+In the three-officer policy, add a custody object to each officer with deviceId, firmware and publicKey. Supply publicKey as the canonical Base64 encoding of the raw ML-DSA-87 attestation key. Use separate signing and attestation keys for each officer. Verify the custody principals and approved partition or device identities independently before the registrar signs the roster with encodeStagingPolicy. The signing process checks its local custody trust against the current roster before requesting a detached approval. The receiver checks both the officer signature and the attestation receipt over the operation, enrolled key revision, exact signed order and fresh operation nonce before any new posting.
+
+For attestation key, device or firmware replacement, appraise the new trust and sign a higher roster revision. Distribute the current roster and update the relevant approver configuration before collecting new approvals. A previously signed roster without custody anchors can be read and restored for reconciliation. Enroll a higher revision with the custody anchors to authorize new postings. Already committed retries still use the original receipt identifier when the route keys and receiver writer are current.
+
 ## Retain payment envelopes
 
 By default the staging receiver retains the order, approvals and local receipt identifier in its posting journal. The wire envelope is transient. For a retention requirement, seal the authenticated delivery while the sending and receiving keys are still current. Use `archiveCnsaPayment(directory, recipient, expectedRoute, wireBytes, archiveKey, retainUntil)` from the SDK. Pass the exact received JSON bytes, up to 256 KiB, and the expected route from trusted configuration. The SDK verifies the route and sender signature through current managed custody, then seals both the original wire bytes and the authenticated instruction with AES-256-GCM.

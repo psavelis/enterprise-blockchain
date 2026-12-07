@@ -7,6 +7,12 @@ import { openCnsaPayment, type CnsaPaymentEnvelope } from "./cnsa-payment.js";
 import { ML_DSA_SIZES, MlDsaSigner } from "./dsa.js";
 import { paymentSigningKeySize } from "./payment-profile.js";
 import { stagingRecoveryStateSha384 } from "./staging-recovery.js";
+import {
+  verifyManagedOfficerSignature,
+  type ManagedCustodyIdentity,
+  type ManagedCustodyReceipt,
+  type ManagedCustodyTrust,
+} from "./managed-custody-evidence.js";
 
 import type {
   StagingPaymentRequest,
@@ -42,6 +48,35 @@ export function stagingAccountBytes(a: StagingAccount) {
 export interface StagingOfficer {
   subject: string;
   handle: string;
+  /** Raw ML-DSA-87 attestation key in canonical Base64. Historical rosters may omit custody. */
+  custody?: ManagedCustodyIdentity & { readonly publicKey: string };
+}
+
+export function stagingOfficerTrust(
+  officer: StagingOfficer,
+): ManagedCustodyTrust {
+  const enrollment = officer.custody;
+  const size = ML_DSA_SIZES["ml-dsa-87"].publicKey;
+  if (
+    typeof enrollment?.deviceId !== "string" ||
+    !enrollment.deviceId.trim() ||
+    typeof enrollment.firmware !== "string" ||
+    !enrollment.firmware.trim() ||
+    typeof enrollment.publicKey !== "string" ||
+    enrollment.publicKey.length !== 4 * Math.ceil(size / 3)
+  )
+    throw new Error("Officer requires a registrar-enrolled custody authority");
+  const publicKey = Buffer.from(enrollment.publicKey, "base64");
+  if (
+    publicKey.length !== size ||
+    publicKey.toString("base64") !== enrollment.publicKey
+  )
+    throw new Error("Invalid enrolled officer attestation key");
+  return {
+    deviceId: enrollment.deviceId,
+    firmware: enrollment.firmware,
+    publicKey,
+  };
 }
 export interface StagingPolicy {
   revision: number;
@@ -55,17 +90,34 @@ export interface StagingInstruction {
   nonce: string;
   expiresAt: number;
 }
-export interface StagingApproval extends StagingOfficer {
+export interface StagingApproval extends Pick<
+  StagingOfficer,
+  "subject" | "handle"
+> {
   policyRevision: number;
   signature: string;
+  custodyReceipt: ManagedCustodyReceipt;
 }
 export function encodeStagingPolicy(p: StagingPolicy) {
+  const hasCustody = p.officers.some(
+    (officer) => officer.custody !== undefined,
+  );
   return Buffer.from(
     JSON.stringify([
-      "bank-approval-policy/v1",
+      hasCustody ? "bank-approval-policy/v2" : "bank-approval-policy/v1",
       STAGING_PROFILE,
       p.revision,
-      p.officers.map((m) => [m.subject, m.handle]),
+      p.officers.map(({ subject, handle, custody }) =>
+        custody === undefined
+          ? [subject, handle]
+          : [
+              subject,
+              handle,
+              custody?.deviceId,
+              custody?.firmware,
+              custody?.publicKey,
+            ],
+      ),
     ]),
   );
 }
@@ -401,12 +453,24 @@ export class StagingStore {
       new Set(policy.officers.map((m) => m.subject)).size !== 3
     )
       throw new Error("Three distinct officers required");
-    const records = policy.officers.map((m) =>
-      directory.resolve(m.subject, "officer-approval", m.handle),
-    );
-    if (new Set(records.map((r) => r.publicKey)).size !== 3)
-      throw new Error("Independent officer keys required");
-    return records;
+    const members = policy.officers.map((officer) => ({
+      officer,
+      key: directory.resolve(
+        officer.subject,
+        "officer-approval",
+        officer.handle,
+      ),
+      trust: stagingOfficerTrust(officer),
+    }));
+    const keys = members.flatMap(({ key, trust }) => [
+      key.publicKey,
+      Buffer.from(trust.publicKey).toString("base64"),
+    ]);
+    if (new Set(keys).size !== keys.length)
+      throw new Error(
+        "Independent officer signing and attestation keys required",
+      );
+    return members;
   }
   openAccount(account: StagingAccount, signature: string) {
     const bytes = stagingAccountBytes(account);
@@ -563,18 +627,19 @@ export class StagingStore {
       const officers = this.members(policy, directory);
       if (!Array.isArray(approvals) || approvals.length !== officers.length)
         throw new Error("Three independent approvals required");
-      for (const officer of officers) {
+      for (const { officer, key, trust } of officers) {
         const approval = approvals.find(
-          (a) => a.subject === officer.subject && a.handle === officer.handle,
+          (a) => a?.subject === officer.subject && a.handle === officer.handle,
         );
         if (
           !approval ||
           approval.policyRevision !== policy.revision ||
-          !dsa.verify(
-            encodeStagingApproval(policy, approval, order),
-            Buffer.from(approval.signature, "base64"),
-            Buffer.from(officer.publicKey, "base64"),
-            "ml-dsa-87",
+          !verifyManagedOfficerSignature(
+            trust,
+            key,
+            encodeStagingApproval(policy, officer, order),
+            approval.signature,
+            approval.custodyReceipt,
           )
         )
           throw new Error("Officer approval refused");
