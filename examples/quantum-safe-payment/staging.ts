@@ -13,6 +13,7 @@ import type {
 const sdkName = "@psavelis/enterprise-blockchain/mpc";
 const {
   ManagedBankProvider,
+  ManagedCustodyError,
   createStagingEnvelope,
   receiveStagingEnvelope,
   signStagingApproval,
@@ -228,15 +229,27 @@ export async function runStagingPayment(args: string[]) {
       store.activateReceiver(config.receiverAdmission);
       const receiver = await startStrictPaymentReceiver(
         config.inbound,
-        (envelope: unknown) =>
-          Promise.resolve(
-            receiveStagingEnvelope(
-              store,
-              provider,
-              config.expectedSender,
-              envelope,
-            ),
-          ),
+        (envelope: unknown) => {
+          try {
+            return Promise.resolve(
+              receiveStagingEnvelope(
+                store,
+                provider,
+                config.expectedSender,
+                envelope,
+              ),
+            );
+          } catch (error) {
+            if (error instanceof ManagedCustodyError)
+              console.warn(
+                JSON.stringify({
+                  event: "staging-custody-refused",
+                  code: error.code,
+                }),
+              );
+            throw error;
+          }
+        },
       );
       receiver.once("close", () => store.close());
       listening = true;

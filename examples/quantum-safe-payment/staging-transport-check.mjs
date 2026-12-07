@@ -47,6 +47,8 @@ try {
 const directory = mkdtempSync(join(tmpdir(), "payment-hop-test-"));
 const services = [];
 let posted = 0;
+let accept = true;
+const operatorDetail = "Synthetic receiver decline";
 try {
   const { sender, ingressInbound, ingressOutbound, receiver, openssl } =
     createTestPaymentHops(directory);
@@ -54,6 +56,7 @@ try {
     receiver,
     async (payload) => {
       assert.equal(payload.beneficiary, "NOVA-EUR-CLEARING-001");
+      if (!accept) throw new Error(operatorDetail);
       posted++;
       return { accepted: true };
     },
@@ -108,6 +111,20 @@ try {
     assert.equal(posted, expected);
     console.log("Payment refused before backend posting:", label);
   }
+  const warn = console.warn;
+  const warnings = [];
+  try {
+    accept = false;
+    console.warn = (...args) => warnings.push(args.join(" "));
+    await assert.rejects(sendStrictPayment(sender, payload));
+  } finally {
+    console.warn = warn;
+    accept = true;
+  }
+  assert.equal(posted, expected);
+  assert.ok(warnings.includes("Payment refused: invalid payment or receipt"));
+  assert.ok(warnings.every((message) => !message.includes(operatorDetail)));
+  console.log("Strict payment transport redacts receiver application errors");
   await refused("limit + 1 byte", () =>
     sendStrictPayment(sender, { ...limit, message: limit.message + "a" }),
   );

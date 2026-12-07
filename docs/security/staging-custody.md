@@ -91,7 +91,7 @@ Return canonical base64 in `result`. This is the detached payment signature for 
 
 Return a non-success HTTP status for inaccessible or retired handles. Keep private keys, shared secrets, raw request and response bodies out of logs.
 
-The `/mpc` SDK exports `ManagedCustodyError` for local custody diagnostics. Record its `code` with an application correlation ID. Keep these diagnostics on the operator side of the payment boundary.
+The `/mpc` SDK exports `ManagedCustodyError` for local custody diagnostics. The reference receiver emits a `staging-custody-refused` event with the code on its local standard error stream. Record the code with an application correlation ID and keep it on the operator side of the payment boundary. The strict transport logs its own fixed refusal reasons and uses a generic warning for application errors.
 
 | Code                  | Operator check                                                                                              |
 | --------------------- | ----------------------------------------------------------------------------------------------------------- |

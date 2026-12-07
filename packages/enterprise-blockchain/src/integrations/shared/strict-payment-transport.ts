@@ -40,6 +40,13 @@ const strictTls = {
 } satisfies SecureContextOptions;
 const deadlineMs = 15000;
 const openssl = () => process.env.PAYMENT_OPENSSL ?? "openssl";
+const refusalDiagnostics = new WeakMap<Error, string>();
+
+function paymentRefusal(message: string, options?: ErrorOptions): Error {
+  const error = new Error(message, options);
+  refusalDiagnostics.set(error, message);
+  return error;
+}
 
 function sha384(bytes: Buffer) {
   return createHash("sha384").update(bytes).digest("hex");
@@ -54,11 +61,16 @@ async function verifyApprovedCrl(path: string, digest: string, issuer: string) {
   )
     return;
   if (approved.trimStart().startsWith("{")) {
-    const record = JSON.parse(approved) as {
+    let record: {
       version?: number;
       issuerSha384?: string;
       crlSha384?: string;
     };
+    try {
+      record = JSON.parse(approved) as typeof record;
+    } catch {
+      throw paymentRefusal("Invalid strict payment CRL approval");
+    }
     if (
       record.version === 1 &&
       record.issuerSha384 === issuer &&
@@ -66,7 +78,7 @@ async function verifyApprovedCrl(path: string, digest: string, issuer: string) {
     )
       return;
   }
-  throw new Error(
+  throw paymentRefusal(
     "Strict payment CRL does not match the independently approved SHA-384 digest",
   );
 }
@@ -81,10 +93,10 @@ function credentials(hop: StrictPaymentHop) {
     hop.port < 0 ||
     hop.port > 65535
   ) {
-    throw new Error("Invalid strict payment hop configuration");
+    throw paymentRefusal("Invalid strict payment hop configuration");
   }
   if (typeof hop.crlSha384File !== "string" || !hop.crlSha384File)
-    throw new Error("Strict payment requires a CRL approval file");
+    throw paymentRefusal("Strict payment requires a CRL approval file");
   requirePaymentTlsRuntime("Strict", strictTls);
   const ca = readFileSync(hop.caFile, "utf8");
   const cert = readFileSync(hop.certFile, "utf8");
@@ -97,14 +109,14 @@ function credentials(hop: StrictPaymentHop) {
   ] as const) {
     const keyType = x509.publicKey.asymmetricKeyType;
     if (keyType === undefined)
-      throw new Error(
+      throw paymentRefusal(
         `Strict payment TLS requires native recognition of ML-DSA-87 certificates. Node ${process.version} with OpenSSL ${process.versions.openssl} could not identify the configured certificate key type.`,
       );
     if (
       pem.match(/-----BEGIN CERTIFICATE-----/g)?.length !== 1 ||
       keyType !== "ml-dsa-87"
     )
-      throw new Error(
+      throw paymentRefusal(
         "Strict payment requires one ML-DSA-87 certificate and a direct ML-DSA-87 trust anchor",
       );
   }
@@ -125,11 +137,12 @@ async function verifyPeer(
 ) {
   const peer = socket.getPeerX509Certificate();
   const local = socket.getX509Certificate();
+  const negotiatedCipher = socket.getCipher()?.standardName;
   if (
     !socket.authorized ||
     socket.isSessionReused() ||
     socket.getProtocol() !== "TLSv1.3" ||
-    socket.getCipher().standardName !== cipher ||
+    negotiatedCipher !== cipher ||
     !peer ||
     !local ||
     peer.ca ||
@@ -140,13 +153,13 @@ async function verifyPeer(
     !peer.verify(anchor.publicKey) ||
     !peer.checkHost(hop.peerName, { subject: "never", wildcards: false })
   ) {
-    throw new Error("Strict payment channel or peer identity refused");
+    throw paymentRefusal("Strict payment channel or peer identity refused");
   }
   // Refuse an in-place issuer change until the listener is fenced and restarted.
   // Read status on every payment so an atomic CRL replacement takes effect.
   const provisioned = new X509Certificate(await readFile(hop.caFile));
   if (!provisioned.raw.equals(anchor.raw))
-    throw new Error(
+    throw paymentRefusal(
       "Strict payment trust anchor changed during listener lifetime",
     );
   const crl = await readFile(hop.crlFile);
@@ -185,7 +198,7 @@ async function verifyPeer(
         (error) => {
           if (error)
             reject(
-              new Error("Strict certificate path or status refused", {
+              paymentRefusal("Strict certificate path or status refused", {
                 cause: error,
               }),
             );
@@ -217,7 +230,7 @@ async function verifyPeer(
       profile: hop.profile,
       protocol: socket.getProtocol(),
       group,
-      cipher: socket.getCipher().standardName,
+      cipher: negotiatedCipher,
       localSha384: sha384(local.raw),
       peerSha384: sha384(peer.raw),
       anchorSha384,
@@ -230,7 +243,7 @@ async function verifyPeer(
 function encodeFrame(value: unknown) {
   const body = Buffer.from(JSON.stringify(value));
   if (body.length === 0 || body.length > MAX_PAYMENT_BYTES)
-    throw new Error("Payment exceeds frame limit");
+    throw paymentRefusal("Payment exceeds frame limit");
   const prefix = Buffer.alloc(4);
   prefix.writeUInt32BE(body.length);
   return Buffer.concat([prefix, body]);
@@ -252,21 +265,26 @@ async function readFrame(socket: TLSSocket): Promise<unknown> {
       if (headerBytes < 4) continue;
       const length = header.readUInt32BE();
       if (!length || length > MAX_PAYMENT_BYTES)
-        throw new Error("Invalid payment frame length");
+        throw paymentRefusal("Invalid payment frame length");
       body = Buffer.alloc(length);
     }
     if (bodyBytes + bytes.length - offset > body.length)
-      throw new Error("Unexpected trailing payment data");
+      throw paymentRefusal("Unexpected trailing payment data");
     bodyBytes += bytes.copy(body, bodyBytes, offset);
-    if (bodyBytes === body.length)
-      return JSON.parse(body.toString("utf8")) as unknown;
+    if (bodyBytes === body.length) {
+      try {
+        return JSON.parse(body.toString("utf8")) as unknown;
+      } catch {
+        throw paymentRefusal("Invalid payment frame JSON");
+      }
+    }
   }
-  throw new Error("Payment channel closed before complete frame");
+  throw paymentRefusal("Payment channel closed before complete frame");
 }
 
 function deadline(socket: TLSSocket) {
   const timer = setTimeout(
-    () => socket.destroy(new Error("Payment channel deadline exceeded")),
+    () => socket.destroy(paymentRefusal("Payment channel deadline exceeded")),
     deadlineMs,
   );
   socket.once("close", () => clearTimeout(timer));
@@ -321,9 +339,11 @@ export async function startStrictPaymentReceiver(
           const payload = await readFrame(socket);
           socket.end(encodeFrame(await receive(payload)));
         } catch (error) {
+          const reason =
+            error instanceof Error ? refusalDiagnostics.get(error) : undefined;
           console.warn(
             "Payment refused:",
-            error instanceof Error ? error.message : "invalid payment",
+            reason ?? "invalid payment or receipt",
           );
           socket.destroy();
         }

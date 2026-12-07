@@ -672,7 +672,7 @@ test("archived CNSA payment evidence survives live key rotation and enforces an 
   }
 });
 
-test("staging CLI credits eight authorized payments through the ingress and its separately trusted backend", async () => {
+test("staging CLI credits eight authorized payments through the ingress and its separately trusted backend", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "pay-load-"));
   const fx = await testCustody(dir);
   const services: Server[] = [];
@@ -744,6 +744,34 @@ test("staging CLI credits eight authorized payments through the ingress and its 
         ),
       });
     });
+    const warnings: string[] = [];
+    const capture = t.mock.method(console, "warn", (...args: unknown[]) => {
+      warnings.push(args.map(String).join(" "));
+    });
+    await fx.fault("receiver", "rejected", "settlement-receipt");
+    try {
+      await assert.rejects(
+        submitPayment(sender, requests[0]!),
+        (error: unknown) => {
+          assert.ok(error instanceof Error);
+          assert.doesNotMatch(error.message, /CUSTODY_AGENT/);
+          return true;
+        },
+      );
+    } finally {
+      capture.mock.restore();
+      await fx.fault("receiver");
+    }
+    assert.deepEqual(
+      warnings.filter((warning) => warning.includes("CUSTODY_AGENT")),
+      ['{"event":"staging-custody-refused","code":"CUSTODY_AGENT"}'],
+    );
+    assert.equal(fx.store.balance("sender"), 100000);
+    assert.equal(fx.store.balance("eur-clearing"), 0);
+    t.diagnostic(
+      "Receiver recorded a local custody code and refused before posting",
+    );
+
     const start = performance.now();
     for (let i = 0; i < count; i += concurrency)
       await Promise.all(
