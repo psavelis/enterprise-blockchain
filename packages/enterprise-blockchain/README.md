@@ -39,7 +39,7 @@ import {
 } from "@psavelis/enterprise-blockchain/payment-transport";
 ```
 
-The tested runtime is Node 24.18.0 with MLKEM1024 and a compatible OpenSSL CLI for certificate validation. The receiver callback verifies application authorization and decides settlement. See the [staging transport runbook](https://github.com/psavelis/enterprise-blockchain/blob/main/docs/security/cnsa-payment-staging.md) for trust and revocation configuration.
+The commercial TLS listener requires the `X25519MLKEM768` group. Strict payment TLS requires `MLKEM1024`, `TLS_AES_256_GCM_SHA384`, native recognition of ML-DSA-87 certificates and a compatible OpenSSL CLI for certificate validation. The staged payment reference runtime is Node 24.18.0. The receiver callback verifies application authorization and decides settlement. See the [staging transport runbook](https://github.com/psavelis/enterprise-blockchain/blob/main/docs/security/cnsa-payment-staging.md) for trust and revocation configuration.
 
 For portable staging backups, import `createEncryptedStagingBackup` and `restoreEncryptedStagingBackup` from `@psavelis/enterprise-blockchain/mpc`. Use a dedicated AES-256 key with an immutable key ID and pin the archive SHA-384 and the independently reconciled state SHA-384 through the recovery trust channel. [Backup and restore runbook](https://github.com/psavelis/enterprise-blockchain/blob/main/docs/security/staging-custody.md#checked-backup-and-restore)
 
@@ -440,7 +440,7 @@ npm install @opentelemetry/api @opentelemetry/sdk-node
 
 ## Requirements
 
-- Node.js ≥ 22.14.0 (for native crypto support)
+- Node.js ≥ 22.14.0 for the SDK modules and software cryptography. Match the TLS capabilities above when deploying payment transport.
 - TypeScript ≥ 5.0 (ESM modules)
 
 ---

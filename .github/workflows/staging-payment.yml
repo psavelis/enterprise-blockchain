@@ -50,6 +50,15 @@ jobs:
         run: |
           set -o pipefail
           npm run test:e2e:staging | tee "$RUNNER_TEMP/payment-evidence/settlement.log"
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "22.14.0"
+      - name: Check the installed SDK on its minimum Node runtime
+        run: |
+          set -o pipefail
+          cd "$RUNNER_TEMP/test-release/deployment"
+          cp "$GITHUB_WORKSPACE/examples/quantum-safe-payment/minimum-sdk-runtime-check.mjs" .
+          node minimum-sdk-runtime-check.mjs | tee "$RUNNER_TEMP/payment-evidence/minimum-sdk-runtime.log"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

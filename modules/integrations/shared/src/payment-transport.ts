@@ -1,9 +1,19 @@
 import { requireCommercialPaymentProcess } from "../../../shared/src/payment-process-profile.js";
 import type { X509Certificate } from "node:crypto";
-import { createServer, type TLSSocket } from "node:tls";
+import {
+  createServer,
+  type TLSSocket,
+  type SecureContextOptions,
+} from "node:tls";
+import { requirePaymentTlsRuntime } from "./payment-tls-runtime.js";
 
 /** RFC 10024 hybrid group for this commercial payment example. */
 export const PAYMENT_TLS_GROUP = "X25519MLKEM768";
+const commercialTls = {
+  minVersion: "TLSv1.3",
+  maxVersion: "TLSv1.3",
+  ecdhCurve: PAYMENT_TLS_GROUP,
+} satisfies SecureContextOptions;
 
 export interface PaymentTransportIdentity {
   /** PEM server certificate chain, private key and trusted client CA. */
@@ -23,6 +33,7 @@ export function createPaymentTransportServer(
   if (!identity.peerDnsName || identity.peerDnsName.includes("*")) {
     throw new Error("An exact enrolled peer DNS name is required");
   }
+  requirePaymentTlsRuntime("Commercial", commercialTls);
   return createServer(
     {
       cert: identity.cert,
@@ -30,9 +41,7 @@ export function createPaymentTransportServer(
       ca: identity.ca,
       requestCert: true,
       rejectUnauthorized: true,
-      minVersion: "TLSv1.3",
-      maxVersion: "TLSv1.3",
-      ecdhCurve: PAYMENT_TLS_GROUP,
+      ...commercialTls,
     },
     (peer) => {
       try {

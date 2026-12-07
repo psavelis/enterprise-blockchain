@@ -11,6 +11,7 @@ import {
   type TLSSocket,
   type SecureContextOptions,
 } from "node:tls";
+import { requirePaymentTlsRuntime } from "./payment-tls-runtime.js";
 
 /** Operator-provisioned trust and identity for one strict payment TLS hop. */
 export interface StrictPaymentHop {
@@ -29,6 +30,14 @@ export interface StrictPaymentHop {
 export const MAX_PAYMENT_BYTES = 256 * 1024;
 const group = "MLKEM1024";
 const cipher = "TLS_AES_256_GCM_SHA384";
+const strictTls = {
+  minVersion: "TLSv1.3",
+  maxVersion: "TLSv1.3",
+  ecdhCurve: group,
+  ciphers: cipher,
+  sigalgs: "mldsa87",
+  secureOptions: constants.SSL_OP_NO_TICKET,
+} satisfies SecureContextOptions;
 const deadlineMs = 15000;
 const openssl = () => process.env.PAYMENT_OPENSSL ?? "openssl";
 
@@ -76,6 +85,7 @@ function credentials(hop: StrictPaymentHop) {
   }
   if (typeof hop.crlSha384File !== "string" || !hop.crlSha384File)
     throw new Error("Strict payment requires a CRL approval file");
+  requirePaymentTlsRuntime("Strict", strictTls);
   const ca = readFileSync(hop.caFile, "utf8");
   const cert = readFileSync(hop.certFile, "utf8");
   // This deployment profile uses one direct issuer per hop. A chain with an
@@ -85,9 +95,14 @@ function credentials(hop: StrictPaymentHop) {
     [ca, anchor],
     [cert, new X509Certificate(cert)],
   ] as const) {
+    const keyType = x509.publicKey.asymmetricKeyType;
+    if (keyType === undefined)
+      throw new Error(
+        `Strict payment TLS requires native recognition of ML-DSA-87 certificates. Node ${process.version} with OpenSSL ${process.versions.openssl} could not identify the configured certificate key type.`,
+      );
     if (
       pem.match(/-----BEGIN CERTIFICATE-----/g)?.length !== 1 ||
-      x509.publicKey.asymmetricKeyType !== "ml-dsa-87"
+      keyType !== "ml-dsa-87"
     )
       throw new Error(
         "Strict payment requires one ML-DSA-87 certificate and a direct ML-DSA-87 trust anchor",
@@ -97,12 +112,7 @@ function credentials(hop: StrictPaymentHop) {
     ca,
     cert,
     key: readFileSync(hop.keyFile),
-    minVersion: "TLSv1.3",
-    maxVersion: "TLSv1.3",
-    ecdhCurve: group,
-    ciphers: cipher,
-    sigalgs: "mldsa87",
-    secureOptions: constants.SSL_OP_NO_TICKET,
+    ...strictTls,
   };
   return { anchor, context };
 }
