@@ -10,7 +10,7 @@ import {
   StagingStore,
   type StagingInstruction,
 } from "./staging-fixture-sdk.js";
-const [dir, subject, role, inputFile] = process.argv.slice(2);
+const [dir, subject, role, inputFile, writerFence] = process.argv.slice(2);
 if (process.env.NODE_ENV !== "test" || !dir || !subject || !inputFile)
   throw new Error("Expected fixture arguments");
 const store = new StagingStore(
@@ -18,6 +18,7 @@ const store = new StagingStore(
   readFileSync(join(dir, "registrar.pub")),
 );
 try {
+  if (role === "receive") store.attachReceiver(writerFence ?? "");
   const provider = new ManagedBankProvider(
     subject,
     join(dir, subject + ".sock"),

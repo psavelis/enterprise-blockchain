@@ -8,6 +8,7 @@ import type {
   StagingPaymentRequest,
   StagingInstruction,
   StagingPolicy,
+  StagingReceiverAdmission,
 } from "../../modules/mpc/src/index.js";
 const sdkName = "@psavelis/enterprise-blockchain/mpc";
 const {
@@ -50,6 +51,7 @@ interface StagingConfig {
     publicKeyFile: string;
   };
   expectedSender: string;
+  receiverAdmission?: StagingReceiverAdmission;
 }
 function read<T>(file: string): T {
   return JSON.parse(readFileSync(file, "utf8")) as T;
@@ -214,6 +216,11 @@ export async function runStagingPayment(args: string[]) {
     if (role === "receiver") {
       if (!config.expectedSender)
         throw new Error("Receiver requires its enrolled sender identity");
+      if (!config.receiverAdmission)
+        throw new Error(
+          "Receiver requires independently approved writer admission",
+        );
+      store.activateReceiver(config.receiverAdmission);
       const receiver = await startStrictPaymentReceiver(
         config.inbound,
         (envelope: unknown) =>

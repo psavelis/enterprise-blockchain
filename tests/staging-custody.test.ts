@@ -44,6 +44,7 @@ test("managed staging binds approval, custody, roster and exactly-once credit ac
         subject,
         role,
         input,
+        ...(role === "receive" ? [fx.writerFence] : []),
       ]);
       return JSON.parse(stdout) as unknown;
     };

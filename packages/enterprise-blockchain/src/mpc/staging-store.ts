@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { DatabaseSync, type StatementSync } from "node:sqlite";
 import { isAbsolute } from "node:path";
 import { paymentOrderBytes, type PaymentOrder } from "./committee-ledger.js";
@@ -6,6 +6,7 @@ import { BankKeyDirectory, type BankKeyRecord } from "./bank-keys.js";
 import { openCnsaPayment, type CnsaPaymentEnvelope } from "./cnsa-payment.js";
 import { MlDsaSigner } from "./dsa.js";
 import { paymentSigningKeySize } from "./payment-profile.js";
+import { stagingRecoveryStateSha384 } from "./staging-recovery.js";
 
 import type {
   StagingPaymentRequest,
@@ -128,11 +129,21 @@ export function encodeStagingApproval(
   );
 }
 
-/** One local SQLite filesystem with a single fenced primary. All mutable authorization checks and both account updates share its write lock. */
+export interface StagingReceiverAdmission {
+  readonly generation: number;
+  readonly stateSha384: string;
+}
+
+const receiverFenceSha384 = (token: string) =>
+  createHash("sha384").update(Buffer.from(token, "hex")).digest("hex");
+
+/** One local SQLite filesystem. Receiver admission and settlement use the same write lock. */
 export class StagingStore {
   readonly #db: DatabaseSync;
   readonly #root: Buffer;
   readonly #enrollments: StatementSync;
+  readonly #receiverAdmission: StatementSync;
+  #writerFence?: string;
   constructor(
     file: string,
     registrarPublicKey: Buffer,
@@ -152,10 +163,14 @@ export class StagingStore {
         CREATE TABLE IF NOT EXISTS st_bank(id INTEGER PRIMARY KEY, subject TEXT NOT NULL,purpose TEXT NOT NULL, revision INTEGER NOT NULL,handle TEXT NOT NULL, record TEXT NOT NULL,signature TEXT NOT NULL, UNIQUE(subject,purpose,revision));
         CREATE TABLE IF NOT EXISTS st_policy(revision INTEGER PRIMARY KEY, document TEXT NOT NULL, signature TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS st_account(id TEXT PRIMARY KEY NOT NULL, owner TEXT NOT NULL,cents INTEGER NOT NULL CHECK(cents>=0),opening TEXT NOT NULL,signature TEXT NOT NULL);
-        CREATE TABLE IF NOT EXISTS st_posting(nonce TEXT PRIMARY KEY NOT NULL,receipt TEXT NOT NULL,order_bytes TEXT NOT NULL,policy_revision INTEGER NOT NULL,approvals TEXT NOT NULL);`);
+        CREATE TABLE IF NOT EXISTS st_posting(nonce TEXT PRIMARY KEY NOT NULL,receipt TEXT NOT NULL,order_bytes TEXT NOT NULL,policy_revision INTEGER NOT NULL,approvals TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS st_receiver_fence(id INTEGER PRIMARY KEY CHECK(id=1),generation INTEGER NOT NULL CHECK(generation>0),fence_sha384 TEXT);`);
       // Keep the statement alive for the full lifetime of its SQLite iterators.
       this.#enrollments = this.#db.prepare(
         "SELECT record,signature FROM st_bank ORDER BY id",
+      );
+      this.#receiverAdmission = this.#db.prepare(
+        "SELECT generation,fence_sha384 FROM st_receiver_fence WHERE id=1",
       );
       this.#db
         .prepare("INSERT OR IGNORE INTO st_anchor VALUES(1,?)")
@@ -349,7 +364,60 @@ export class StagingStore {
     if (!a) throw new Error("Unknown staging account");
     return a;
   }
+  /** Admit a new local writer group against the independently approved state. */
+  activateReceiver(admission: StagingReceiverAdmission): string {
+    if (
+      !Number.isSafeInteger(admission?.generation) ||
+      admission.generation < 1 ||
+      typeof admission.stateSha384 !== "string" ||
+      !/^[a-f0-9]{96}$/.test(admission.stateSha384)
+    )
+      throw new Error(
+        "Receiver admission requires a generation and approved settlement state",
+      );
+
+    const token = randomBytes(32).toString("hex");
+    const fence = receiverFenceSha384(token);
+    this.transaction(() => {
+      const current = this.#receiverAdmission.get()?.generation ?? 0;
+      if (typeof current !== "number" || admission.generation <= current)
+        throw new Error("Receiver admission generation must advance");
+      if (
+        stagingRecoveryStateSha384(this.#db, this.#root) !==
+        admission.stateSha384
+      )
+        throw new Error(
+          "Receiver database differs from the approved settlement state",
+        );
+      this.#db
+        .prepare(
+          "INSERT INTO st_receiver_fence VALUES(1,?,?) ON CONFLICT(id) DO UPDATE SET generation=excluded.generation,fence_sha384=excluded.fence_sha384",
+        )
+        .run(admission.generation, fence);
+    });
+    this.#writerFence = fence;
+    return token;
+  }
+
+  /** Join an already admitted writer group using its protected handoff token. */
+  attachReceiver(token: string): void {
+    if (typeof token !== "string" || !/^[a-f0-9]{64}$/.test(token))
+      throw new Error("Receiver writer fence token required");
+    const fence = receiverFenceSha384(token);
+    if (this.#receiverAdmission.get()?.fence_sha384 !== fence)
+      throw new Error("Receiver writer was superseded");
+    this.#writerFence = fence;
+  }
+
+  #requireReceiver(): void {
+    if (!this.#writerFence)
+      throw new Error("Receiver writer admission required");
+    if (this.#receiverAdmission.get()?.fence_sha384 !== this.#writerFence)
+      throw new Error("Receiver writer was superseded");
+  }
+
   receive(provider: StagingProvider, expectedSender: string, input: unknown) {
+    this.#requireReceiver();
     if (!input || typeof input !== "object")
       throw new Error("Missing payment envelope");
     const envelope = input as CnsaPaymentEnvelope;
@@ -372,6 +440,7 @@ export class StagingStore {
     approvals: StagingApproval[],
   ) {
     return this.transaction(() => {
+      this.#requireReceiver();
       if (
         instruction.sender !== envelope.sender ||
         instruction.recipient !== envelope.recipient ||

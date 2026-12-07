@@ -31,6 +31,7 @@ import {
   restoreEncryptedStagingBackup,
   readStagingRecoveryStateSha384,
   signStagingApproval,
+  StagingStore,
 } from "./fixtures/staging-fixture-sdk.js";
 
 test("verified backup recovery preserves balances, replay protection and revocations", async (t) => {
@@ -185,6 +186,53 @@ test("verified backup recovery preserves balances, replay protection and revocat
       readStagingRecoveryStateSha384(restoredFile, registrar),
       currentState,
     );
+    const olderSource = join(dir, "pre-fence.sqlite");
+    copyFileSync(currentFile, olderSource);
+    const olderSchema = new DatabaseSync(olderSource);
+    try {
+      olderSchema.exec("DROP TABLE st_receiver_fence");
+    } finally {
+      olderSchema.close();
+    }
+    const olderDigest = createHash("sha384")
+      .update(readFileSync(olderSource))
+      .digest("hex");
+    const olderDestination = join(dir, "pre-fence-restored.sqlite");
+    await restoreStagingBackup(
+      olderSource,
+      olderDestination,
+      registrar,
+      olderDigest,
+      currentState,
+    );
+    const migrated = new StagingStore(olderDestination, registrar);
+    try {
+      assert.throws(
+        () => migrated.attachReceiver(fx.writerFence),
+        /Receiver writer was superseded/,
+      );
+      migrated.activateReceiver({ generation: 2, stateSha384: currentState });
+      assert.equal(migrated.balance("eur-clearing"), 250);
+    } finally {
+      migrated.close();
+    }
+    const restored = new StagingStore(restoredFile, registrar);
+    try {
+      assert.throws(
+        () => restored.attachReceiver(fx.writerFence),
+        /Receiver writer was superseded/,
+      );
+      assert.throws(
+        () =>
+          restored.activateReceiver({
+            generation: 1,
+            stateSha384: currentState,
+          }),
+        /generation must advance/,
+      );
+    } finally {
+      restored.close();
+    }
     // Stop using the original writer before opening the restored database.
     fx.restart(restoredFile);
     assert.equal(fx.store.policy().revision, 2);
@@ -394,6 +442,15 @@ test("encrypted backups authenticate the approved archive and its key version ac
       activeDigest,
     );
     assert.equal(statSync(destination).mode & 0o777, 0o600);
+    const restored = new StagingStore(destination, registrar);
+    try {
+      assert.throws(
+        () => restored.attachReceiver(fx.writerFence),
+        /Receiver writer was superseded/,
+      );
+    } finally {
+      restored.close();
+    }
     fx.restart(destination);
     assert.deepEqual(receive(), receipt);
     assert.equal(fx.store.balance("sender"), 99750);

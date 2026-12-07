@@ -11,6 +11,7 @@ import {
   type FixtureCustodyFault,
   ManagedBankProvider,
   StagingStore,
+  readStagingRecoveryStateSha384,
   encodeStagingPolicy,
   stagingAccountBytes,
   type StagingAccount,
@@ -89,6 +90,12 @@ export async function testCustody(dir: string) {
   open({ id: "sender", owner: "sender", cents: 100000 });
   open({ id: "eur-clearing", owner: "receiver", cents: 0 });
   open({ id: "other-clearing", owner: "receiver", cents: 0 });
+  let generation = 0;
+  const receiverAdmission = (database = file) => ({
+    generation: ++generation,
+    stateSha384: readStagingRecoveryStateSha384(database, root.publicKey),
+  });
+  let writerFence = store.activateReceiver(receiverAdmission());
   const provider = (subject: string) =>
     new ManagedBankProvider(
       subject,
@@ -113,6 +120,10 @@ export async function testCustody(dir: string) {
     officers,
     key,
     provider,
+    receiverAdmission,
+    get writerFence() {
+      return writerFence;
+    },
     custodyConfig: (subject: string) => fixtureCustodyConfig(dir, subject),
     custodyTrust: (subject: string) => fixtureCustodyTrust(dir, subject),
     async fault(subject: string, kind?: FixtureCustodyFault) {
@@ -129,6 +140,7 @@ export async function testCustody(dir: string) {
     restart(database = file) {
       store.close();
       store = reopen(database);
+      writerFence = store.activateReceiver(receiverAdmission(database));
     },
     close() {
       store.close();

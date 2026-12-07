@@ -23,6 +23,7 @@ import {
   ManagedBankProvider,
   receiveStagingEnvelope,
   signStagingApproval,
+  StagingStore,
 } from "./fixtures/staging-fixture-sdk.js";
 import { runStagingPayment } from "../examples/quantum-safe-payment/staging.js";
 import type { StrictPaymentHop as PaymentHop } from "../packages/enterprise-blockchain/src/integrations/shared/payment-transport.js";
@@ -74,6 +75,100 @@ function submitPayment(config: string, request: string) {
     request,
   ]);
 }
+test("receiver handoff refuses an unadmitted or superseded writer", async () => {
+  const directory = mkdtempSync(join(tmpdir(), "pay-fence-"));
+  const fx = await testCustody(directory);
+  try {
+    const registrar = readFileSync(join(directory, "registrar.pub"));
+    const unadmitted = new StagingStore(fx.file, registrar);
+    try {
+      const approvals = fx.officers.map((subject) =>
+        signStagingApproval(fx.store, fx.provider(subject), fx.instruction),
+      );
+      const envelope = createStagingEnvelope(fx.store, fx.provider("sender"), {
+        instruction: fx.instruction,
+        approvals,
+      });
+      assert.throws(
+        () =>
+          receiveStagingEnvelope(
+            unadmitted,
+            fx.provider("receiver"),
+            "sender",
+            envelope,
+          ),
+        /Receiver writer admission required/,
+      );
+      const approved = fx.receiverAdmission();
+      const priorToken = fx.writerFence;
+      assert.throws(
+        () =>
+          unadmitted.activateReceiver({
+            ...approved,
+            stateSha384: "0".repeat(96),
+          }),
+        /differs from the approved settlement state/,
+      );
+
+      const oldWriter = fx.store;
+      const receiver = fx.provider("receiver");
+      // Cut over while the already-admitted old receiver waits for custody.
+      const cutoverProvider = {
+        subject: receiver.subject,
+        profile: receiver.profile,
+        sign: receiver.sign.bind(receiver),
+        decapsulateCnsaPayment(handle: string, ciphertext: Uint8Array) {
+          unadmitted.activateReceiver(approved);
+          return receiver.decapsulateCnsaPayment(handle, ciphertext);
+        },
+      };
+      assert.throws(
+        () =>
+          receiveStagingEnvelope(
+            oldWriter,
+            cutoverProvider,
+            "sender",
+            envelope,
+          ),
+        /Receiver writer was superseded/,
+      );
+      assert.equal(unadmitted.balance("eur-clearing"), 0);
+      assert.throws(
+        () => oldWriter.attachReceiver(priorToken),
+        /Receiver writer was superseded/,
+      );
+      assert.throws(
+        () =>
+          oldWriter.activateReceiver({
+            ...approved,
+            generation: approved.generation - 1,
+          }),
+        /generation must advance/,
+      );
+      assert.throws(
+        () => receiveStagingEnvelope(oldWriter, receiver, "sender", envelope),
+        /Receiver writer was superseded/,
+      );
+      const receipt = receiveStagingEnvelope(
+        unadmitted,
+        receiver,
+        "sender",
+        envelope,
+      );
+      assert.deepEqual(
+        receiveStagingEnvelope(unadmitted, receiver, "sender", envelope),
+        receipt,
+      );
+      assert.equal(unadmitted.balance("eur-clearing"), fx.instruction.cents);
+    } finally {
+      unadmitted.close();
+    }
+  } finally {
+    fx.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
 test("the SDK refuses missing, replayed or mismatched custody evidence before settlement", async () => {
   const directory = mkdtempSync(join(tmpdir(), "pay-attest-"));
   const fx = await testCustody(directory);
@@ -159,12 +254,29 @@ test("staging CLI credits eight authorized payments through the ingress and its 
       custodySocket: join(dir, subject + ".sock"),
       custodyAttestation: fx.custodyConfig(subject),
     });
+    const receiverAdmission = fx.receiverAdmission();
+    await assert.rejects(
+      runStagingPayment([
+        "receiver",
+        json("unapproved-receiving-state", {
+          ...config("receiver"),
+          inbound: hops.receiver,
+          expectedSender: "sender",
+          receiverAdmission: {
+            ...receiverAdmission,
+            stateSha384: "0".repeat(96),
+          },
+        }),
+      ]),
+      /Receiver database differs from the approved settlement state/,
+    );
     const receiver = await runStagingPayment([
       "receiver",
       json("receiver", {
         ...config("receiver"),
         inbound: hops.receiver,
         expectedSender: "sender",
+        receiverAdmission,
       }),
     ]);
     assert.ok(receiver);
@@ -341,6 +453,7 @@ test("strict payment TLS rotates both hops and rejects retired credentials witho
     return track("receiver", {
       ...credentials("receiver"),
       expectedSender: "sender",
+      receiverAdmission: fx.receiverAdmission(),
       inbound,
     });
   }

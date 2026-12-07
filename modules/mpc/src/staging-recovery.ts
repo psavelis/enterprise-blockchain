@@ -151,6 +151,35 @@ function encodeStateValue(value: SQLOutputValue) {
   return value;
 }
 
+/** @internal Caller holds a consistent read or write transaction. */
+export function stagingRecoveryStateSha384(
+  database: DatabaseSync,
+  registrarPublicKey: Uint8Array,
+): string {
+  verifyRegistrar(database, registrarPublicKey);
+  if (database.prepare("PRAGMA quick_check").get()?.quick_check !== "ok")
+    throw new Error("Recovery snapshot failed SQLite consistency validation");
+  const hash = createHash("sha384");
+  hash.update(
+    JSON.stringify([
+      "staging-recovery-state/v1",
+      Buffer.from(registrarPublicKey).toString("base64"),
+    ]) + "\n",
+  );
+  for (const [name, query] of recoveryStateTables) {
+    hash.update(JSON.stringify(["table", name]) + "\n");
+    const statement = database.prepare(query);
+    statement.setReadBigInts(true);
+    for (const row of statement.iterate()) {
+      const columns = Object.keys(row)
+        .sort()
+        .map((column) => [column, encodeStateValue(row[column]!)]);
+      hash.update(JSON.stringify(columns) + "\n");
+    }
+  }
+  return hash.digest("hex");
+}
+
 /** Read the logical state of a reconciled ledger under one SQLite read transaction. */
 export function readStagingRecoveryStateSha384(
   database: string,
@@ -160,31 +189,36 @@ export function readStagingRecoveryStateSha384(
   const reader = new DatabaseSync(database, { readOnly: true });
   try {
     reader.exec("PRAGMA busy_timeout=5000; BEGIN");
-    verifyRegistrar(reader, registrarPublicKey);
-    if (reader.prepare("PRAGMA quick_check").get()?.quick_check !== "ok")
-      throw new Error("Recovery snapshot failed SQLite consistency validation");
-
-    const hash = createHash("sha384");
-    hash.update(
-      JSON.stringify([
-        "staging-recovery-state/v1",
-        Buffer.from(registrarPublicKey).toString("base64"),
-      ]) + "\n",
-    );
-    for (const [name, query] of recoveryStateTables) {
-      hash.update(JSON.stringify(["table", name]) + "\n");
-      const statement = reader.prepare(query);
-      statement.setReadBigInts(true);
-      for (const row of statement.iterate()) {
-        const columns = Object.keys(row)
-          .sort()
-          .map((column) => [column, encodeStateValue(row[column]!)]);
-        hash.update(JSON.stringify(columns) + "\n");
-      }
-    }
-    return hash.digest("hex");
+    return stagingRecoveryStateSha384(reader, registrarPublicKey);
   } finally {
     reader.close();
+  }
+}
+
+function fenceRecoveredWriter(temporary: string) {
+  // The private restore copy may inherit a read-only source mode.
+  chmodSync(temporary, 0o600);
+  const database = new DatabaseSync(temporary);
+  try {
+    const hasFence = database
+      .prepare(
+        "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='st_receiver_fence'",
+      )
+      .get();
+    if (!hasFence) return;
+    // The destination is published as a standalone SQLite file.
+    if (
+      database.prepare("PRAGMA journal_mode=DELETE").get()?.journal_mode !==
+      "delete"
+    )
+      throw new Error(
+        "Recovery could not finalize the replacement writer fence",
+      );
+    database.exec(
+      "PRAGMA synchronous=FULL; UPDATE st_receiver_fence SET fence_sha384=NULL WHERE id=1",
+    );
+  } finally {
+    database.close();
   }
 }
 
@@ -255,6 +289,7 @@ export function restoreStagingBackup(
     copyFileSync(backup, temporary);
     const sha384 = await verifyDigest(temporary, expectedSha384);
     validateSnapshot(temporary, registrarPublicKey, expectedStateSha384);
+    fenceRecoveredWriter(temporary);
     return sha384;
   });
 }
@@ -349,6 +384,7 @@ export function restoreEncryptedStagingBackup(
       createWriteStream(temporary, { flags: "wx", mode: 0o600 }),
     );
     validateSnapshot(temporary, registrarPublicKey, expectedStateSha384);
+    fenceRecoveredWriter(temporary);
     return sha384;
   });
 }
