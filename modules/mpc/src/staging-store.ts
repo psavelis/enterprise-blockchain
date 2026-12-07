@@ -4,7 +4,7 @@ import { isAbsolute } from "node:path";
 import { paymentOrderBytes, type PaymentOrder } from "./committee-ledger.js";
 import { BankKeyDirectory, type BankKeyRecord } from "./bank-keys.js";
 import { openCnsaPayment, type CnsaPaymentEnvelope } from "./cnsa-payment.js";
-import { MlDsaSigner } from "./dsa.js";
+import { ML_DSA_SIZES, MlDsaSigner } from "./dsa.js";
 import { paymentSigningKeySize } from "./payment-profile.js";
 import { stagingRecoveryStateSha384 } from "./staging-recovery.js";
 
@@ -95,10 +95,37 @@ export function stagingPaymentOrder(i: StagingInstruction): PaymentOrder {
   paymentOrderBytes(order, STAGING_PROFILE);
   return order;
 }
+export interface StagingSettlementReceipt {
+  readonly receipt: string;
+  readonly signingHandle: string;
+  readonly keyRevision: number;
+  readonly signature: string;
+}
+
+function stagingReceiptBytes(
+  recipient: string,
+  proof: Omit<StagingSettlementReceipt, "signature">,
+): Buffer {
+  return Buffer.from(
+    JSON.stringify([
+      "bank-staging-settlement-receipt/v1",
+      STAGING_PROFILE,
+      recipient,
+      proof.receipt,
+      proof.signingHandle,
+      proof.keyRevision,
+    ]),
+  );
+}
+
+/** Authenticate the receiver's local posting using the sender's trusted directory. */
 export function verifyStagingReceipt(
+  directory: BankKeyDirectory,
   instruction: StagingInstruction,
   reply: unknown,
 ): string {
+  if (directory.profile !== STAGING_PROFILE)
+    throw new Error("CNSA settlement receipt directory required");
   const expected = createHash("sha384")
     .update(
       paymentOrderBytes(stagingPaymentOrder(instruction), STAGING_PROFILE),
@@ -108,11 +135,68 @@ export function verifyStagingReceipt(
     !reply ||
     typeof reply !== "object" ||
     !("receipt" in reply) ||
-    reply.receipt !== expected
+    reply.receipt !== expected ||
+    !("signingHandle" in reply) ||
+    typeof reply.signingHandle !== "string" ||
+    !("keyRevision" in reply) ||
+    typeof reply.keyRevision !== "number" ||
+    !("signature" in reply) ||
+    typeof reply.signature !== "string" ||
+    reply.signature.length !==
+      4 * Math.ceil(ML_DSA_SIZES["ml-dsa-87"].signature / 3)
   )
     throw new Error("Missing or mismatched settlement receipt");
+  const key = directory.resolve(
+    instruction.recipient,
+    "settlement-receipt",
+    reply.signingHandle,
+  );
+  const proof = {
+    receipt: expected,
+    signingHandle: reply.signingHandle,
+    keyRevision: reply.keyRevision,
+  };
+  const signature = Buffer.from(reply.signature, "base64");
+  if (
+    key.revision !== proof.keyRevision ||
+    signature.toString("base64") !== reply.signature ||
+    !dsa.verify(
+      stagingReceiptBytes(instruction.recipient, proof),
+      signature,
+      Buffer.from(key.publicKey, "base64"),
+      "ml-dsa-87",
+    )
+  )
+    throw new Error("Invalid settlement receipt signature");
   return expected;
 }
+
+function signStagingReceipt(
+  directory: BankKeyDirectory,
+  provider: StagingProvider,
+  receipt: string,
+): StagingSettlementReceipt {
+  const key = directory.resolve(provider.subject, "settlement-receipt");
+  const proof = {
+    receipt,
+    signingHandle: key.handle,
+    keyRevision: key.revision,
+  };
+  const bytes = stagingReceiptBytes(provider.subject, proof);
+  const signature = provider.sign("settlement-receipt", key.handle, bytes);
+  if (
+    !dsa.verify(
+      bytes,
+      signature,
+      Buffer.from(key.publicKey, "base64"),
+      "ml-dsa-87",
+    )
+  )
+    throw new Error("Invalid settlement receipt signature");
+  directory.resolve(provider.subject, "settlement-receipt", key.handle);
+  return { ...proof, signature: Buffer.from(signature).toString("base64") };
+}
+
 export function encodeStagingApproval(
   p: StagingPolicy,
   m: StagingOfficer,
@@ -221,6 +305,7 @@ export class StagingStore {
           "instruction-signing",
           "envelope-decryption",
           "officer-approval",
+          "settlement-receipt",
         ].includes(record.purpose) ||
         typeof record.revoked !== "boolean"
       )
@@ -432,13 +517,19 @@ export class StagingStore {
       envelope,
     );
     const request = JSON.parse(bytes.toString()) as StagingPaymentRequest;
-    return this.#settle(envelope, request.instruction, request.approvals);
+    return this.#settle(
+      provider,
+      envelope,
+      request.instruction,
+      request.approvals,
+    );
   }
   #settle(
+    provider: StagingProvider,
     envelope: CnsaPaymentEnvelope,
     instruction: StagingInstruction,
     approvals: StagingApproval[],
-  ) {
+  ): StagingSettlementReceipt {
     return this.transaction(() => {
       this.#requireReceiver();
       if (
@@ -466,7 +557,7 @@ export class StagingStore {
         .get(order.nonce);
       if (existing) {
         if (existing.receipt !== receipt) throw new Error("Nonce already used");
-        return receipt;
+        return signStagingReceipt(directory, provider, receipt);
       }
       const policy = this.policy();
       const officers = this.members(policy, directory);
@@ -501,6 +592,8 @@ export class StagingStore {
         !Number.isSafeInteger(Number(beneficiary.cents) + order.cents)
       )
         throw new Error("Invalid settlement balance");
+      const proof = signStagingReceipt(directory, provider, receipt);
+      if (this.now() >= order.expiresAt) throw new Error("Expired payment");
       const update = this.#db.prepare(
         "UPDATE st_account SET cents=cents+? WHERE id=?",
       );
@@ -515,7 +608,7 @@ export class StagingStore {
           policy.revision,
           JSON.stringify(approvals),
         );
-      return receipt;
+      return proof;
     });
   }
 }

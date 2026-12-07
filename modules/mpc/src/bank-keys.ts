@@ -13,6 +13,7 @@ export type BankKeyPurpose =
   | "instruction-signing"
   | "envelope-decryption"
   | "officer-approval"
+  | "settlement-receipt"
   | "ledger-spending";
 export interface BankKey {
   subject: string;
@@ -182,7 +183,7 @@ export class SoftwareBankKeyProvider {
     };
   }
   sign(
-    purpose: "officer-approval" | "instruction-signing" | "ledger-spending",
+    purpose: Exclude<BankKeyPurpose, "envelope-decryption">,
     handle: string,
     bytes: Uint8Array,
   ): Uint8Array {

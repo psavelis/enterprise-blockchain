@@ -19,27 +19,28 @@ const directory = process.argv[2]!;
 const dsa = new MlDsaSigner(),
   kem = new KyberKem();
 const keys: BankKey[] = [];
-const subjects: Record<string, BankKeyPurpose> = {
-  sender: "instruction-signing",
-  receiver: "envelope-decryption",
-  risk: "officer-approval",
-  payments: "officer-approval",
-  audit: "officer-approval",
-  replacement: "officer-approval",
+const subjects: Record<string, BankKeyPurpose[]> = {
+  sender: ["instruction-signing"],
+  receiver: ["envelope-decryption", "settlement-receipt"],
+  risk: ["officer-approval"],
+  payments: ["officer-approval"],
+  audit: ["officer-approval"],
+  replacement: ["officer-approval"],
 };
-let selectedFault: { subject: string; kind?: FixtureCustodyFault } | undefined;
-process.on(
-  "message",
-  (message: { subject: string; kind?: FixtureCustodyFault }) => {
-    selectedFault = message;
-    process.send?.("configured");
-  },
-);
-for (const [subject, purpose] of Object.entries(subjects)) {
-  const isKem = purpose === "envelope-decryption";
+type Fault = {
+  subject: string;
+  kind?: FixtureCustodyFault;
+  purpose?: BankKeyPurpose;
+};
+let selectedFault: Fault | undefined;
+process.on("message", (message: Fault) => {
+  selectedFault = message;
+  process.send?.("configured");
+});
+for (const [subject, purposes] of Object.entries(subjects)) {
   const local = new Map<
     string,
-    { secretKey: Uint8Array; publicKeySha384: string }
+    { purpose: BankKeyPurpose; secretKey: Uint8Array; publicKeySha384: string }
   >();
   const { deviceId, firmware, publicKeyFile } = fixtureCustodyConfig(
     directory,
@@ -54,25 +55,29 @@ for (const [subject, purpose] of Object.entries(subjects)) {
         attestation: { deviceId: string; firmware: string; signature: string };
       }
     | undefined;
-  for (let rev = 0; rev < 2; rev++) {
-    const pair = isKem
-      ? kem.generateKeyPair("ml-kem-1024")
-      : dsa.generateKeyPair("ml-dsa-87");
-    const handle = randomUUID();
-    keys.push({
-      subject,
-      purpose,
-      handle,
-      algorithm: isKem ? "ML-KEM-1024" : "ML-DSA-87",
-      publicKey: Buffer.from(pair.publicKey).toString("base64"),
-      x25519Spki: "",
-    });
-    local.set(handle, {
-      secretKey: pair.secretKey,
-      publicKeySha384: createHash("sha384")
-        .update(pair.publicKey)
-        .digest("hex"),
-    });
+  for (const purpose of purposes) {
+    const isKem = purpose === "envelope-decryption";
+    for (let rev = 0; rev < 2; rev++) {
+      const pair = isKem
+        ? kem.generateKeyPair("ml-kem-1024")
+        : dsa.generateKeyPair("ml-dsa-87");
+      const handle = randomUUID();
+      keys.push({
+        subject,
+        purpose,
+        handle,
+        algorithm: isKem ? "ML-KEM-1024" : "ML-DSA-87",
+        publicKey: Buffer.from(pair.publicKey).toString("base64"),
+        x25519Spki: "",
+      });
+      local.set(handle, {
+        purpose,
+        secretKey: pair.secretKey,
+        publicKeySha384: createHash("sha384")
+          .update(pair.publicKey)
+          .digest("hex"),
+      });
+    }
   }
   const server = createServer((req, res) => {
     const chunks: Buffer[] = [];
@@ -85,10 +90,11 @@ for (const [subject, purpose] of Object.entries(subjects)) {
           Buffer.concat(chunks).toString(),
         ) as ManagedCustodyRequest;
         const key = local.get(request.handle);
+        const isKem = key?.purpose === "envelope-decryption";
         if (
           request.subject !== subject ||
-          request.purpose !== purpose ||
           !key ||
+          request.purpose !== key.purpose ||
           request.publicKeySha384 !== key.publicKeySha384 ||
           !/^[0-9a-f]{64}$/.test(request.attestationNonce) ||
           !Number.isSafeInteger(request.keyRevision) ||
@@ -100,7 +106,10 @@ for (const [subject, purpose] of Object.entries(subjects)) {
         const input = Buffer.from(request.input, "base64");
         if (input.toString("base64") !== request.input) throw new Error();
         const kind =
-          selectedFault?.subject === subject ? selectedFault.kind : undefined;
+          selectedFault?.subject === subject &&
+          (!selectedFault.purpose || selectedFault.purpose === key.purpose)
+            ? selectedFault.kind
+            : undefined;
         if (kind === "replay") {
           if (!previous) throw new Error();
           res.end(JSON.stringify(previous));

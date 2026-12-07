@@ -24,6 +24,7 @@ import {
   receiveStagingEnvelope,
   signStagingApproval,
   StagingStore,
+  verifyStagingReceipt,
 } from "./fixtures/staging-fixture-sdk.js";
 import { runStagingPayment } from "../examples/quantum-safe-payment/staging.js";
 import type { StrictPaymentHop as PaymentHop } from "../packages/enterprise-blockchain/src/integrations/shared/payment-transport.js";
@@ -155,9 +156,10 @@ test("receiver handoff refuses an unadmitted or superseded writer", async () => 
         "sender",
         envelope,
       );
-      assert.deepEqual(
-        receiveStagingEnvelope(unadmitted, receiver, "sender", envelope),
-        receipt,
+      assert.equal(
+        receiveStagingEnvelope(unadmitted, receiver, "sender", envelope)
+          .receipt,
+        receipt.receipt,
       );
       assert.equal(unadmitted.balance("eur-clearing"), fx.instruction.cents);
     } finally {
@@ -229,7 +231,96 @@ test("the SDK refuses missing, replayed or mismatched custody evidence before se
     await fx.fault("receiver");
     const original = receive();
     assert.equal(fx.store.balance("eur-clearing"), fx.instruction.cents);
-    assert.deepEqual(receive(), original);
+    assert.equal(receive().receipt, original.receipt);
+  } finally {
+    fx.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("the SDK authenticates the receiving bank's settlement receipt and preserves exactly-once credit through receipt key rotation", async () => {
+  const directory = mkdtempSync(join(tmpdir(), "pay-receipt-"));
+  const fx = await testCustody(directory);
+  try {
+    const instruction = fx.instruction;
+    const approvals = fx.officers.map((subject) =>
+      signStagingApproval(fx.store, fx.provider(subject), instruction),
+    );
+    const envelope = createStagingEnvelope(fx.store, fx.provider("sender"), {
+      instruction,
+      approvals,
+    });
+    const receiver = fx.provider("receiver");
+    const receive = () =>
+      receiveStagingEnvelope(fx.store, receiver, "sender", envelope);
+
+    await fx.fault("receiver", "missing", "settlement-receipt");
+    assert.throws(receive, /Managed custody unavailable or invalid result/);
+    assert.equal(fx.store.balance("sender"), 100000);
+    assert.equal(fx.store.balance(instruction.beneficiary), 0);
+    await fx.fault("receiver");
+
+    const trusted = fx.store.directory();
+    const proof = receive();
+    assert.equal(
+      verifyStagingReceipt(trusted, instruction, proof),
+      proof.receipt,
+    );
+    for (const value of [
+      null,
+      { receipt: proof.receipt },
+      { ...proof, signature: "" },
+    ])
+      assert.throws(
+        () => verifyStagingReceipt(trusted, instruction, value),
+        /mismatched settlement receipt/,
+      );
+    for (const value of [
+      { ...proof, keyRevision: proof.keyRevision + 1 },
+      {
+        ...proof,
+        signature:
+          (proof.signature[0] === "A" ? "B" : "A") + proof.signature.slice(1),
+      },
+    ])
+      assert.throws(
+        () => verifyStagingReceipt(trusted, instruction, value),
+        /Invalid settlement receipt signature/,
+      );
+    assert.throws(
+      () =>
+        verifyStagingReceipt(trusted, instruction, {
+          ...proof,
+          signingHandle: fx.key("sender").handle,
+        }),
+      /Key unavailable for subject and purpose/,
+    );
+    assert.throws(
+      () =>
+        verifyStagingReceipt(
+          trusted,
+          { ...instruction, beneficiary: "other-clearing" },
+          proof,
+        ),
+      /mismatched settlement receipt/,
+    );
+
+    const successor = fx.key("receiver", 1, "settlement-receipt");
+    fx.enroll(successor, 2);
+    const rotated = fx.store.directory();
+    assert.throws(
+      () => verifyStagingReceipt(rotated, instruction, proof),
+      /Key unavailable for subject and purpose/,
+    );
+    const retry = receive();
+    assert.equal(retry.signingHandle, successor.handle);
+    assert.equal(retry.keyRevision, 2);
+    assert.equal(
+      verifyStagingReceipt(rotated, instruction, retry),
+      proof.receipt,
+    );
+    assert.equal(fx.store.balance("sender"), 100000 - instruction.cents);
+    assert.equal(fx.store.balance(instruction.beneficiary), instruction.cents);
   } finally {
     fx.close();
     rmSync(directory, { recursive: true, force: true });

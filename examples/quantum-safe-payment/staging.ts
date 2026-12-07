@@ -208,7 +208,11 @@ export async function runStagingPayment(args: string[]) {
       const reply = await sendStrictPayment(config.outbound, envelope);
       console.log(
         JSON.stringify({
-          receipt: verifyStagingReceipt(request.instruction, reply),
+          receipt: verifyStagingReceipt(
+            store.directory(),
+            request.instruction,
+            reply,
+          ),
         }),
       );
       return;
@@ -220,6 +224,7 @@ export async function runStagingPayment(args: string[]) {
         throw new Error(
           "Receiver requires independently approved writer admission",
         );
+      store.directory().resolve(provider.subject, "settlement-receipt");
       store.activateReceiver(config.receiverAdmission);
       const receiver = await startStrictPaymentReceiver(
         config.inbound,

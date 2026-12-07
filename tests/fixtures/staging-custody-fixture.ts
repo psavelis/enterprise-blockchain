@@ -17,6 +17,7 @@ import {
   type StagingAccount,
   type BankKey,
   type BankKeyRecord,
+  type BankKeyPurpose,
   type StagingInstruction,
   type StagingPolicy,
 } from "./staging-fixture-sdk.js";
@@ -46,8 +47,10 @@ export async function testCustody(dir: string) {
   const reopen = (database = file) =>
     new StagingStore(database, readFileSync(join(dir, "registrar.pub")));
   let store = reopen();
-  const key = (subject: string, index = 0) =>
-    keys.filter((k) => k.subject === subject)[index]!;
+  const key = (subject: string, index = 0, purpose?: BankKeyPurpose) =>
+    keys.filter(
+      (k) => k.subject === subject && (!purpose || k.purpose === purpose),
+    )[index]!;
   const enroll = (key: BankKey, revision = 1, revoked = false) => {
     const record: BankKeyRecord = {
       ...key,
@@ -62,8 +65,9 @@ export async function testCustody(dir: string) {
     ).toString("base64");
     store.enroll(record, signature);
   };
-  for (const subject of new Set(keys.map((k) => k.subject)))
-    enroll(key(subject));
+  for (const entry of keys) {
+    if (entry === key(entry.subject, 0, entry.purpose)) enroll(entry);
+  }
   const officers = ["risk", "payments", "audit"];
   const rotate = (members: string[], revision: number) => {
     const policy: StagingPolicy = {
@@ -126,9 +130,13 @@ export async function testCustody(dir: string) {
     },
     custodyConfig: (subject: string) => fixtureCustodyConfig(dir, subject),
     custodyTrust: (subject: string) => fixtureCustodyTrust(dir, subject),
-    async fault(subject: string, kind?: FixtureCustodyFault) {
+    async fault(
+      subject: string,
+      kind?: FixtureCustodyFault,
+      purpose?: BankKeyPurpose,
+    ) {
       const ack = once(bridge, "message");
-      bridge.send({ subject, kind });
+      bridge.send({ subject, kind, purpose });
       const [status] = (await ack) as [unknown];
       if (status !== "configured")
         throw new Error("Custody test fault was not configured");

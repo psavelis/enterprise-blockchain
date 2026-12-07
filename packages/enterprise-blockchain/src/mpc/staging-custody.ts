@@ -18,11 +18,16 @@ export interface StagingPaymentRequest {
   instruction: StagingInstruction;
   approvals: StagingApproval[];
 }
+type StagingSigningPurpose = Exclude<
+  BankKeyPurpose,
+  "envelope-decryption" | "ledger-spending"
+>;
+
 export interface StagingProvider {
   readonly subject: string;
   readonly profile: typeof STAGING_PROFILE;
   sign(
-    purpose: "instruction-signing" | "officer-approval",
+    purpose: StagingSigningPurpose,
     handle: string,
     bytes: Uint8Array,
   ): Uint8Array;
@@ -218,11 +223,7 @@ export class ManagedBankProvider implements StagingProvider {
       throw new Error("Managed custody unavailable or invalid result");
     }
   }
-  sign(
-    purpose: "instruction-signing" | "officer-approval",
-    handle: string,
-    bytes: Uint8Array,
-  ) {
+  sign(purpose: StagingSigningPurpose, handle: string, bytes: Uint8Array) {
     return this.operation(
       purpose,
       handle,
@@ -297,5 +298,5 @@ export function receiveStagingEnvelope(
   expectedSender: string,
   envelope: unknown,
 ) {
-  return { receipt: store.receive(provider, expectedSender, envelope) };
+  return store.receive(provider, expectedSender, envelope);
 }

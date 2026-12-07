@@ -117,15 +117,18 @@ test("managed staging binds approval, custody, roster and exactly-once credit ac
       worker("receiver", "receive", wire),
       worker("receiver", "receive", wire),
     ]);
-    assert.deepEqual(receipts[0], receipts[1]);
-    assert.equal(verifyStagingReceipt(instruction, receipts[0]).length, 96);
-    for (const bad of [null, {}, { receipt: "wrong" }])
-      assert.throws(
-        () => verifyStagingReceipt(instruction, bad),
-        /mismatched settlement receipt/,
-      );
+    const directory = fx.store.directory();
+    const receipt = verifyStagingReceipt(directory, instruction, receipts[0]);
+    assert.match(receipt, /^[a-f0-9]{96}$/);
+    assert.equal(
+      verifyStagingReceipt(directory, instruction, receipts[1]),
+      receipt,
+    );
     fx.restart();
-    assert.deepEqual(receive(next), receipts[0]);
+    assert.equal(
+      verifyStagingReceipt(directory, instruction, receive(next)),
+      receipt,
+    );
     assert.equal(fx.store.policy().revision, 2);
     assert.equal(fx.store.balance("eur-clearing"), 250);
     assert.equal(fx.store.balance("sender"), 99750);
