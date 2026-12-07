@@ -729,6 +729,28 @@ function fromCommit(revision, path) {
   });
 }
 
+function verifyConsumerLock(directory, sourceLock) {
+  const installed = readJson(join(directory, "package-lock.json")).packages;
+  const pinned = new Set(
+    Object.entries(sourceLock)
+      .filter(([, pkg]) => pkg.integrity)
+      .map(([path, pkg]) =>
+        [path.split("node_modules/").at(-1), pkg.version, pkg.integrity].join(
+          ":",
+        ),
+      ),
+  );
+  for (const [path, pkg] of Object.entries(installed)) {
+    if (path === "" || path === "node_modules/" + packageName) continue;
+    const name = path.split("node_modules/").at(-1);
+    assert.ok(
+      pkg.integrity && pinned.has([name, pkg.version, pkg.integrity].join(":")),
+      "Consumer dependency differs from source lock: " + path,
+    );
+  }
+  return installed;
+}
+
 function installSdk(directory, manifest, bytes) {
   const sourceLock = JSON.parse(
     fromCommit(manifest.revision, "package-lock.json"),
@@ -765,24 +787,7 @@ function installSdk(directory, manifest, bytes) {
     ],
     directory,
   );
-  const installed = readJson(join(directory, "package-lock.json")).packages;
-  const pinned = new Set(
-    Object.entries(sourceLock)
-      .filter(([, pkg]) => pkg.integrity)
-      .map(([path, pkg]) =>
-        [path.split("node_modules/").at(-1), pkg.version, pkg.integrity].join(
-          ":",
-        ),
-      ),
-  );
-  for (const [path, pkg] of Object.entries(installed)) {
-    if (path === "" || path === "node_modules/" + packageName) continue;
-    const name = path.split("node_modules/").at(-1);
-    assert.ok(
-      pkg.integrity && pinned.has([name, pkg.version, pkg.integrity].join(":")),
-      "Consumer dependency differs from source lock: " + path,
-    );
-  }
+  verifyConsumerLock(directory, sourceLock);
   installedSdkCopies(directory, manifest, bytes);
   // The operator entry points come from the Git objects pinned by the signed release.
   for (const name of ["index", "staging"]) {
@@ -821,6 +826,11 @@ function exerciseConnectorConsumers(directory, manifest) {
     besu: [...telemetry, "ethers"],
     corda: telemetry,
   };
+  const registryPackages = Object.fromEntries(
+    Object.entries(sourceLock).filter(
+      ([path, entry]) => path.startsWith("node_modules/") && !entry.link,
+    ),
+  );
   const scratch = mkdtempSync(join(tmpdir(), ".sdk-connector-consumers-"));
   try {
     for (const [connector, packages] of Object.entries(peers)) {
@@ -832,29 +842,47 @@ function exerciseConnectorConsumers(directory, manifest) {
           sourceLock["node_modules/" + name].version,
         ]),
       );
+      const consumerPackage = {
+        name: "sdk-connector-consumer",
+        private: true,
+        type: "module",
+        dependencies: { [packageName]: "file:" + archive, ...dependencies },
+      };
       writeFileSync(
         join(consumer, "package.json"),
+        JSON.stringify(consumerPackage),
+      );
+      writeFileSync(
+        join(consumer, "package-lock.json"),
         JSON.stringify({
-          name: "sdk-connector-consumer",
-          private: true,
-          type: "module",
-          dependencies: { [packageName]: "file:" + archive, ...dependencies },
+          name: consumerPackage.name,
+          lockfileVersion: 3,
+          requires: true,
+          packages: {
+            "": {
+              name: consumerPackage.name,
+              dependencies: consumerPackage.dependencies,
+            },
+            ...registryPackages,
+          },
         }),
       );
+      const installOptions = [
+        "--registry=" + registry,
+        "--omit=dev",
+        "--omit=optional",
+        "--ignore-scripts",
+        "--no-audit",
+        "--no-fund",
+      ];
       run(
         "npm",
-        [
-          "install",
-          "--registry=" + registry,
-          "--omit=optional",
-          "--ignore-scripts",
-          "--no-audit",
-          "--no-fund",
-        ],
+        ["install", "--package-lock-only", ...installOptions],
         consumer,
       );
+      const installed = verifyConsumerLock(consumer, sourceLock);
+      run("npm", ["ci", ...installOptions], consumer);
       installedSdkCopies(consumer, manifest, bytes);
-      const installed = readJson(join(consumer, "package-lock.json")).packages;
       for (const name of packages) {
         const location = "node_modules/" + name;
         assert.equal(installed[location]?.version, dependencies[name]);
