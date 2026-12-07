@@ -95,7 +95,7 @@ export function anchor(key) {
   return { id: sha384(der), spki: der.toString("base64"), status: "active" };
 }
 
-export function signArtifact(directory, privateKey, built) {
+export function prepareReleaseManifest(directory, publicKey, built) {
   const version = packageVersion(),
     filename = filenameFor(version);
   const bytes = readFileSync(join(directory, filename));
@@ -122,15 +122,31 @@ export function signArtifact(directory, privateKey, built) {
     size: bytes.length,
     sha384: built.sha384,
     algorithm,
-    signer: anchor(createPublicKey(privateKey)).id,
+    signer: anchor(publicKey).id,
   };
   const raw = Buffer.from(JSON.stringify(manifest) + "\n");
   writeNew(join(directory, "manifest.json"), raw);
+  return raw;
+}
+
+export function signArtifact(directory, privateKey, built) {
+  const raw = prepareReleaseManifest(
+    directory,
+    createPublicKey(privateKey),
+    built,
+  );
   writeNew(join(directory, "manifest.sig"), sign(null, raw, privateKey));
 }
 
-// Policy is supplied by the deployment environment, never loaded from the artifact directory.
-export function verifyArtifact(directory, policy) {
+function publicKeyFromSpki(spki) {
+  return createPublicKey({
+    key: Buffer.from(spki, "base64"),
+    type: "spki",
+    format: "der",
+  });
+}
+
+function verifySignedManifest(directory, policy, signature) {
   assert.match(policy.revision, /^[a-f0-9]{40}$/);
   const filename = filenameFor(policy.version);
   const raw = readFileSync(join(directory, "manifest.json"));
@@ -143,14 +159,15 @@ export function verifyArtifact(directory, policy) {
     matches.length === 1 && matches[0].status === "active",
     "Release signer is unknown, revoked or ambiguous",
   );
-  const key = createPublicKey({
-    key: Buffer.from(matches[0].spki, "base64"),
-    type: "spki",
-    format: "der",
-  });
+  const key = publicKeyFromSpki(matches[0].spki);
   assert.equal(anchor(key).id, manifest.signer);
   assert.ok(
-    verify(null, raw, key, readFileSync(join(directory, "manifest.sig"))),
+    verify(
+      null,
+      raw,
+      key,
+      signature ?? readFileSync(join(directory, "manifest.sig")),
+    ),
     "Release signature refused",
   );
   assert.equal(manifest.domain, domain);
@@ -167,6 +184,29 @@ export function verifyArtifact(directory, policy) {
   assert.equal(bytes.length, manifest.size, "Tarball length mismatch");
   assert.equal(sha384(bytes), manifest.sha384, "Tarball digest mismatch");
   return { manifest, bytes };
+}
+
+// Policy is supplied by the deployment environment, never loaded from the artifact directory.
+export function verifyArtifact(directory, policy) {
+  return verifySignedManifest(directory, policy);
+}
+
+export function attachReleaseSignature(directory, publicKey, signature) {
+  assert.ok(
+    Buffer.isBuffer(signature) && signature.length,
+    "Release signature is required",
+  );
+  const { manifest } = verifySignedManifest(
+    directory,
+    {
+      revision: revision(),
+      version: packageVersion(),
+      signers: [anchor(publicKey)],
+    },
+    signature,
+  );
+  writeNew(join(directory, "manifest.sig"), signature);
+  return manifest;
 }
 
 async function getRegistryResponse(url) {
@@ -696,6 +736,30 @@ function main() {
         "revision=" + receipt.revision + "\nsha384=" + receipt.sha384 + "\n",
       );
     return;
+  }
+  if (op === "prepare-signing" || op === "attach-signature") {
+    assert.ok(
+      process.env.SDK_RELEASE_SIGNER_SPKI,
+      "Provision the enrolled release signer public key",
+    );
+    const publicKey = publicKeyFromSpki(process.env.SDK_RELEASE_SIGNER_SPKI);
+    if (op === "prepare-signing") {
+      const raw = prepareReleaseManifest(directory, publicKey, {
+        revision: process.env.SDK_BUILT_REVISION,
+        sha384: process.env.SDK_BUILT_SHA384,
+      });
+      process.stdout.write(raw);
+      return;
+    }
+    const encoded = process.env.SDK_RELEASE_SIGNATURE_BASE64;
+    assert.ok(encoded, "Supply the detached release signature");
+    const signature = Buffer.from(encoded, "base64");
+    assert.equal(
+      signature.toString("base64"),
+      encoded,
+      "Use a single canonical Base64 release signature",
+    );
+    return attachReleaseSignature(directory, publicKey, signature);
   }
   if (op === "sign")
     return signArtifact(

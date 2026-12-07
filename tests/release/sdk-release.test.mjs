@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { createHash, generateKeyPairSync } from "node:crypto";
+import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import {
   cpSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -231,6 +232,81 @@ test("release verification uses independent trust and the exact staged bytes", a
     () => verifyArtifact(first, policy),
     /Release signature refused/,
   );
+});
+
+test("operator-held signing attaches only a valid signature over the exact release request", (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "sdk-detached-signing-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const version = packageVersion();
+  const approved = revision();
+  mkdirSync(join(directory, "package"));
+  writeFileSync(
+    join(directory, "package/package.json"),
+    JSON.stringify({ name: packageName, version }),
+  );
+  const archive = join(
+    directory,
+    "psavelis-enterprise-blockchain-" + version + ".tgz",
+  );
+  execFileSync("tar", ["-czf", archive, "package/package.json"], {
+    cwd: directory,
+  });
+  const bytes = readFileSync(archive);
+  const digest = createHash("sha384").update(bytes).digest("hex");
+  const { publicKey, privateKey } = generateKeyPairSync("ml-dsa-87");
+  const enrolled = anchor(publicKey);
+  const command = (op, env = {}) =>
+    execFileSync(process.execPath, ["scripts/sdk-release.mjs", op, directory], {
+      env: {
+        ...process.env,
+        SDK_BUILT_REVISION: approved,
+        SDK_BUILT_SHA384: digest,
+        SDK_RELEASE_SIGNER_SPKI: enrolled.spki,
+        SDK_RELEASE_PRIVATE_KEY_PEM: "",
+        SDK_RELEASE_SIGNATURE_BASE64: "",
+        ...env,
+      },
+      stdio: "pipe",
+    });
+  assert.throws(
+    () => command("prepare-signing", { SDK_BUILT_SHA384: "0".repeat(96) }),
+    /differs from the build receipt/,
+  );
+  const request = command("prepare-signing");
+  assert.deepEqual(request, readFileSync(join(directory, "manifest.json")));
+  const signed = (raw, key = privateKey) =>
+    sign(null, raw, key).toString("base64");
+  const signature = signed(request);
+  const attach = (encoded) =>
+    command("attach-signature", { SDK_RELEASE_SIGNATURE_BASE64: encoded });
+
+  assert.throws(() => attach(""), /Supply the detached release signature/);
+  assert.throws(() => attach(signature + "\n"), /canonical Base64/);
+  const otherKey = generateKeyPairSync("ml-dsa-87").privateKey;
+  assert.throws(
+    () => attach(signed(request, otherKey)),
+    /Release signature refused/,
+  );
+  assert.throws(
+    () => attach(signed(Buffer.concat([request, Buffer.from(" ")]))),
+    /Release signature refused/,
+  );
+
+  const altered = Buffer.from(bytes);
+  altered[altered.length - 1] ^= 1;
+  writeFileSync(archive, altered);
+  assert.throws(() => attach(signature), /Tarball digest mismatch/);
+  writeFileSync(archive, bytes);
+  assert.equal(existsSync(join(directory, "manifest.sig")), false);
+
+  attach(signature);
+  const policy = { revision: approved, version, signers: [enrolled] };
+  assert.equal(verifyArtifact(directory, policy).manifest.sha384, digest);
+  assert.deepEqual(
+    readFileSync(join(directory, "manifest.sig")),
+    Buffer.from(signature, "base64"),
+  );
+  assert.throws(() => attach(signature), /EEXIST/);
 });
 
 test("downstream verification checks every installed SDK copy against the approved tarball", (t) => {
