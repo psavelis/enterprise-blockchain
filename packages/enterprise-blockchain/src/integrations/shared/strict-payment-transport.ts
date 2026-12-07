@@ -36,16 +36,30 @@ function sha384(bytes: Buffer) {
   return createHash("sha384").update(bytes).digest("hex");
 }
 
-async function verifyApprovedCrl(path: string, digest: string) {
+async function verifyApprovedCrl(path: string, digest: string, issuer: string) {
   const approved = await readFile(path, "utf8");
   if (
-    approved !== digest &&
-    approved !== digest + "\n" &&
-    approved !== digest + "\r\n"
+    approved === digest ||
+    approved === digest + "\n" ||
+    approved === digest + "\r\n"
   )
-    throw new Error(
-      "Strict payment CRL does not match the independently approved SHA-384 digest",
-    );
+    return;
+  if (approved.trimStart().startsWith("{")) {
+    const record = JSON.parse(approved) as {
+      version?: number;
+      issuerSha384?: string;
+      crlSha384?: string;
+    };
+    if (
+      record.version === 1 &&
+      record.issuerSha384 === issuer &&
+      record.crlSha384 === digest
+    )
+      return;
+  }
+  throw new Error(
+    "Strict payment CRL does not match the independently approved SHA-384 digest",
+  );
 }
 
 function credentials(hop: StrictPaymentHop) {
@@ -127,7 +141,8 @@ async function verifyPeer(
     );
   const crl = await readFile(hop.crlFile);
   const crlSha384 = sha384(crl);
-  await verifyApprovedCrl(hop.crlSha384File, crlSha384);
+  const anchorSha384 = sha384(anchor.raw);
+  await verifyApprovedCrl(hop.crlSha384File, crlSha384, anchorSha384);
   const directory = await mkdtemp(join(tmpdir(), "payment-trust-"));
   try {
     // Verify the exact anchor and CRL reported in the audit event. The operator
@@ -174,7 +189,7 @@ async function verifyPeer(
     await rm(directory, { recursive: true, force: true });
   }
   // Approval can advance while the external verifier is running.
-  await verifyApprovedCrl(hop.crlSha384File, crlSha384);
+  await verifyApprovedCrl(hop.crlSha384File, crlSha384, anchorSha384);
   // A successful TLS 1.3 handshake with exactly one locally enabled group
   // establishes the group on runtimes without a negotiated-group accessor.
   console.info(
@@ -195,7 +210,7 @@ async function verifyPeer(
       cipher: socket.getCipher().standardName,
       localSha384: sha384(local.raw),
       peerSha384: sha384(peer.raw),
-      anchorSha384: sha384(anchor.raw),
+      anchorSha384,
       crlSha384,
       status: "current-signed-crl",
     }),

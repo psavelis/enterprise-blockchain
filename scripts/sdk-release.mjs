@@ -520,6 +520,7 @@ function installSdk(directory, manifest, bytes) {
 function exerciseStage(directory, manifest) {
   const fixture = join(directory, "checks");
   const paths = [
+    "scripts/approve-payment-crl.mjs",
     "tests/staging-payment.e2e.ts",
     "tests/staging-recovery.test.ts",
     "tests/stark-ledger-authorization.test.ts",

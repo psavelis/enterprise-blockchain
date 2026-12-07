@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
+import { fileURLToPath } from "node:url";
 import { createHash, X509Certificate } from "node:crypto";
 import {
   copyFileSync,
@@ -35,11 +36,25 @@ async function createHops(directory: string) {
     ).href
   )) as {
     createTestPaymentHops: (directory: string) => PaymentHops & {
+      openssl(...args: string[]): string;
       renewLeaves(): PaymentHops;
       revokeOriginalLeaves(): void;
     };
   };
   return fixture.createTestPaymentHops(directory);
+}
+
+function approveCrl(hop: PaymentHop, approval: string, minimum?: string) {
+  return run(process.execPath, [
+    fileURLToPath(
+      new URL("../scripts/approve-payment-crl.mjs", import.meta.url),
+    ),
+    hop.crlFile,
+    hop.caFile,
+    hop.certFile,
+    approval,
+    ...(minimum === undefined ? [] : ["--initialize", minimum]),
+  ]);
 }
 
 function submitPayment(config: string, request: string) {
@@ -530,7 +545,33 @@ test("strict payment TLS rotates both hops and rejects retired credentials witho
     balances();
     await drain();
 
+    for (const [hop, peer] of [
+      [alternate.sender, alternate.ingressInbound],
+      [alternate.ingressOutbound, alternate.receiver],
+    ] as const) {
+      const file = hop.crlSha384File + ".json";
+      await approveCrl(hop, file, "4096");
+      hop.crlSha384File = peer.crlSha384File = file;
+    }
     const issuerRotation = await route(alternate);
+    const actualApproval = readFileSync(alternate.sender.crlSha384File);
+    const senderApproval = join(dir, "sender-issuer-approval.json");
+    publishStatus(senderApproval, actualApproval);
+    const wrongIssuer = JSON.parse(actualApproval.toString("utf8")) as {
+      issuerSha384: string;
+    };
+    wrongIssuer.issuerSha384 = "0".repeat(96);
+    publishStatus(
+      alternate.ingressInbound.crlSha384File,
+      Buffer.from(JSON.stringify(wrongIssuer)),
+    );
+    await denied(
+      "approval-record-wrong-issuer",
+      { ...alternate.sender, crlSha384File: senderApproval },
+      issuerRotation.proxy,
+      unapproved,
+    );
+    publishStatus(alternate.ingressInbound.crlSha384File, actualApproval);
     await admitted(
       "issuer",
       alternate,
@@ -583,3 +624,100 @@ function sha384(contents: Buffer) {
 function certificateDigest(file: string) {
   return sha384(new X509Certificate(readFileSync(file)).raw);
 }
+
+test("operator CRL approval advances the enrolled issuer and preserves state on refusal", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "pay-crl-approval-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const hops = await createHops(dir);
+  const alternateDir = join(dir, "foreign");
+  mkdirSync(alternateDir);
+  const foreign = await createHops(alternateDir);
+  const path = join(dir, "approved-status", "operator.json");
+  const protectedOutput = () => readFileSync(path, "utf8");
+  const archived = join(dir, "initial.crl");
+  copyFileSync(hops.sender.crlFile, archived);
+
+  await assert.rejects(
+    approveCrl(hops.sender, path),
+    /Initialize with an independently approved minimum/,
+  );
+  await assert.rejects(
+    approveCrl(hops.sender, path, "4097"),
+    /below the approved minimum/,
+  );
+  const initial = await approveCrl(hops.sender, path, "4096");
+  const record = JSON.parse(initial.stdout) as {
+    crlNumber: string;
+    crlSha384: string;
+  };
+  assert.equal(record.crlNumber, "4096");
+  assert.equal(record.crlSha384, sha384(readFileSync(archived)));
+  assert.equal(protectedOutput(), initial.stdout);
+
+  const renewed = hops.renewLeaves();
+  hops.revokeOriginalLeaves();
+  const advanced = await approveCrl(renewed.sender, path);
+  const next = JSON.parse(advanced.stdout) as {
+    crlNumber: string;
+    crlSha384: string;
+  };
+  assert.equal(next.crlNumber, "4097");
+  assert.equal(next.crlSha384, sha384(readFileSync(renewed.sender.crlFile)));
+  assert.equal(protectedOutput(), advanced.stdout);
+  assert.equal(
+    (await approveCrl(renewed.sender, path)).stdout,
+    advanced.stdout,
+  );
+
+  await assert.rejects(
+    approveCrl({ ...renewed.sender, crlFile: archived }, path),
+    /sequence went backwards/,
+  );
+  await assert.rejects(
+    approveCrl(foreign.sender, path),
+    /new approval path for a new issuer/,
+  );
+  await assert.rejects(
+    approveCrl({ ...renewed.sender, crlFile: foreign.sender.crlFile }, path),
+    /verification failed/,
+  );
+
+  const expired = join(dir, "expired.crl");
+  hops.openssl(
+    "ca",
+    "-batch",
+    "-config",
+    "edge.cnf",
+    "-gencrl",
+    "-crl_lastupdate",
+    "20000101000000Z",
+    "-crl_nextupdate",
+    "20010101000000Z",
+    "-out",
+    expired,
+  );
+  await assert.rejects(
+    approveCrl({ ...renewed.sender, crlFile: expired }, path),
+    /CRL has expired/,
+  );
+
+  mkdirSync(path + ".lock");
+  await assert.rejects(approveCrl(renewed.sender, path), /EEXIST/);
+  assert.equal(protectedOutput(), advanced.stdout);
+  t.diagnostic(
+    JSON.stringify({
+      event: "operator-crl-approval",
+      initial: record,
+      advanced: next,
+      refused: [
+        "missing minimum",
+        "below minimum",
+        "rollback",
+        "issuer change",
+        "foreign status",
+        "expired status",
+        "publisher lock held",
+      ],
+    }),
+  );
+});
