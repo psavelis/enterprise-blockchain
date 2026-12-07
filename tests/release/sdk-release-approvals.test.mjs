@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { parse } from "yaml";
 import test from "node:test";
 
 import {
@@ -205,6 +207,35 @@ test("SDK release approvals refuse missing or weakened controls", async (t) => {
   for (const [name, change, reason] of cases) {
     await t.test(name, () =>
       assert.rejects(checkReleaseApprovals(context, fixture(change)), reason),
+    );
+  }
+});
+
+test("every GitHub release approval check has the required read-only API scope", () => {
+  const workflow = parse(
+    readFileSync(
+      new URL("../../.github/workflows/publish-library.yml", import.meta.url),
+      "utf8",
+    ),
+  );
+  for (const name of [
+    "preflight",
+    "sign",
+    "stage",
+    "publish-candidate",
+    "verify-registry",
+    "promote",
+  ]) {
+    const job = workflow.jobs[name];
+    assert.ok(
+      job.steps.some((step) =>
+        step.run?.includes("node scripts/sdk-release-approvals.mjs"),
+      ),
+    );
+    assert.deepEqual(
+      job.permissions,
+      { contents: "read", actions: "read" },
+      name,
     );
   }
 });
