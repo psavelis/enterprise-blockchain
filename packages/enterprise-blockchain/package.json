@@ -131,7 +131,7 @@
     "@opentelemetry/semantic-conventions": "^1.40.0",
     "ethers": "^6.16.0",
     "graphene-pk11": "^2.3.0",
-    "starknet": "^9.4.0"
+    "starknet": "^10.8.0"
   },
   "peerDependenciesMeta": {
     "@grpc/grpc-js": {

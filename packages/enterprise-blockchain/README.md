@@ -468,8 +468,8 @@ npm install ethers                                     # Besu
 npm install @opentelemetry/sdk-node @opentelemetry/sdk-metrics @opentelemetry/resources \
   @opentelemetry/exporter-trace-otlp-http @opentelemetry/exporter-metrics-otlp-http
 
-# Optional Starknet proof adapter
-npm install starknet
+# Optional commercial-profile Starknet fixture
+npm install 'starknet@^10.8.0'
 ```
 
 ---
