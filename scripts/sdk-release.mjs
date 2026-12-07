@@ -9,6 +9,7 @@ import {
 } from "node:crypto";
 import {
   appendFileSync,
+  lstatSync,
   renameSync,
   rmdirSync,
   mkdirSync,
@@ -327,61 +328,76 @@ function packageFiles(root, installed = false) {
 
 function installedSdkCopies(consumer, manifest, bytes) {
   const cwd = realpathSync(consumer);
-  const output = run(
-    "npm",
-    [
-      "ls",
-      "--all",
-      "--parseable",
-      "--offline",
-      "--ignore-scripts",
-      "--package-lock-only=false",
-    ],
-    cwd,
-    {
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "pipe"],
-      maxBuffer: 16 * 1024 * 1024,
-    },
-  );
   const installations = [];
-  for (const location of new Set(output.trimEnd().split(/\r?\n/))) {
-    if (!location || location === cwd) continue;
-    const actual = realpathSync(location);
-    const local = relative(cwd, location);
-    for (const path of [local, relative(cwd, actual)]) {
+  const visited = new Set();
+
+  function scan(directory, scoped = false) {
+    const stat = lstatSync(directory, { throwIfNoEntry: false });
+    if (!stat) return;
+    assert.ok(
+      stat.isDirectory(),
+      "Consumer node_modules and scope directories must be physical: " +
+        relative(cwd, directory),
+    );
+
+    for (const entry of readdirSync(directory, { withFileTypes: true })) {
+      if (entry.name.startsWith(".")) continue;
+      if (!entry.isDirectory() && !entry.isSymbolicLink()) continue;
+
+      const location = join(directory, entry.name);
+      if (!scoped && entry.name.startsWith("@")) {
+        scan(location, true);
+        continue;
+      }
+
+      const actual = realpathSync(location);
+      const target = relative(cwd, actual);
       assert.ok(
-        path &&
-          path !== ".." &&
-          !path.startsWith(".." + sep) &&
-          !isAbsolute(path),
+        target &&
+          target !== ".." &&
+          !target.startsWith(".." + sep) &&
+          !isAbsolute(target),
         "Consumer package tree extends outside the supplied directory",
       );
+
+      const manifestPath = join(actual, "package.json");
+      const manifestStat = lstatSync(manifestPath, { throwIfNoEntry: false });
+      assert.ok(
+        !manifestStat || manifestStat.isFile(),
+        "Consumer package manifest must be a regular file: " + target,
+      );
+      const metadata = manifestStat ? readJson(manifestPath) : undefined;
+      const path = relative(cwd, location).split(sep).join("/");
+      if (
+        metadata?.name === packageName ||
+        ("/" + path).endsWith("/node_modules/" + packageName)
+      ) {
+        assert.equal(
+          actual,
+          location,
+          "Installed SDK must be a physical package copy: " + path,
+        );
+        assert.equal(
+          metadata?.name,
+          packageName,
+          "Installed SDK package identity differs: " + path,
+        );
+        assert.equal(
+          metadata.version,
+          manifest.version,
+          "Installed SDK version differs from approved release: " + path,
+        );
+        installations.push({ actual, path, version: metadata.version });
+      }
+
+      // npm workspaces and local npm links may share a physical package directory.
+      if (visited.has(actual)) continue;
+      visited.add(actual);
+      scan(join(actual, "node_modules"));
     }
-    const path = local.split(sep).join("/");
-    const metadata = readJson(join(actual, "package.json"));
-    if (
-      metadata.name !== packageName &&
-      !("/" + path).endsWith("/node_modules/" + packageName)
-    )
-      continue;
-    assert.equal(
-      actual,
-      location,
-      "Installed SDK must be a physical package copy: " + path,
-    );
-    assert.equal(
-      metadata.name,
-      packageName,
-      "Installed SDK package identity differs: " + path,
-    );
-    assert.equal(
-      metadata.version,
-      manifest.version,
-      "Installed SDK version differs from approved release: " + path,
-    );
-    installations.push({ actual, path, version: metadata.version });
   }
+
+  scan(join(cwd, "node_modules"));
   assert.ok(
     installations.length,
     "No installed SDK found in the consumer package tree",

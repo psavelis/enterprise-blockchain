@@ -275,7 +275,8 @@ test("downstream verification checks every installed SDK copy against the approv
     JSON.stringify({
       name: "example-consumer",
       version: "1.0.0",
-      dependencies: { [packageName]: version, "example-wrapper": "1.0.0" },
+      dependencies: { [packageName]: version },
+      devDependencies: { "example-wrapper": "1.0.0" },
     }),
   );
   writeFileSync(
@@ -310,6 +311,8 @@ test("downstream verification checks every installed SDK copy against the approv
       encoding: "utf8",
       env: {
         ...process.env,
+        NODE_ENV: "production",
+        npm_config_depth: "0",
         SDK_STAGED_SHA384: sha384,
         SDK_RELEASE_POLICY: JSON.stringify(policy),
       },
@@ -372,6 +375,35 @@ test("downstream verification checks every installed SDK copy against the approv
   assert.throws(verify, /SDK package entry must be a regular file/);
   rmSync(aliasEntry);
   writeFileSync(aliasEntry, contents);
+
+  const workspace = join(consumer, "apps", "settlement");
+  const workspaceSdk = join(workspace, "node_modules", packageName);
+  const workspaceLink = join(modules, "settlement");
+  mkdirSync(workspace, { recursive: true });
+  writeFileSync(
+    join(workspace, "package.json"),
+    JSON.stringify({ name: "settlement", version: "1.0.0" }),
+  );
+  cpSync(source, workspaceSdk, { recursive: true });
+  symlinkSync(workspace, workspaceLink);
+  assert.deepEqual(verify().installations, [
+    {
+      path: "apps/settlement/node_modules/" + packageName,
+      version,
+      files: 2,
+    },
+    ...receipt.installations,
+  ]);
+
+  const linkedSdk = join(modules, "linked-sdk");
+  symlinkSync(direct, linkedSdk);
+  assert.throws(verify, /Installed SDK must be a physical package copy/);
+  rmSync(linkedSdk);
+
+  const externalLink = join(modules, "external-workspace");
+  symlinkSync(source, externalLink);
+  assert.throws(verify, /Consumer package tree extends outside/);
+  rmSync(externalLink);
 
   const empty = join(scratch, "empty");
   mkdirSync(empty);
