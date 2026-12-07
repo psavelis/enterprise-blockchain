@@ -327,3 +327,9 @@ function extractHttpErrorCode(err: unknown): string {
   }
   return "UNKNOWN";
 }
+
+export type {
+  ICordaProfileFactory,
+  ICordaRequestBuilder,
+  ICordaFlowInvoker,
+} from "./ports.js";

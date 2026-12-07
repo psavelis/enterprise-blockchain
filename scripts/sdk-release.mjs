@@ -802,7 +802,84 @@ function installSdk(directory, manifest, bytes) {
   );
 }
 
+function exerciseConnectorConsumers(directory, manifest) {
+  const sourceLock = JSON.parse(
+    fromCommit(manifest.revision, "package-lock.json"),
+  ).packages;
+  const check = fromCommit(
+    manifest.revision,
+    "examples/quantum-safe-payment/connector-scope-check.mjs",
+  );
+  const archive = join(directory, manifest.filename);
+  const bytes = readFileSync(archive);
+  const telemetry = [
+    "@opentelemetry/api",
+    "@opentelemetry/semantic-conventions",
+  ];
+  const peers = {
+    fabric: [...telemetry, "@hyperledger/fabric-gateway", "@grpc/grpc-js"],
+    besu: [...telemetry, "ethers"],
+    corda: telemetry,
+  };
+  const scratch = mkdtempSync(join(tmpdir(), ".sdk-connector-consumers-"));
+  try {
+    for (const [connector, packages] of Object.entries(peers)) {
+      const consumer = join(scratch, connector);
+      mkdirSync(consumer);
+      const dependencies = Object.fromEntries(
+        packages.map((name) => [
+          name,
+          sourceLock["node_modules/" + name].version,
+        ]),
+      );
+      writeFileSync(
+        join(consumer, "package.json"),
+        JSON.stringify({
+          name: "sdk-connector-consumer",
+          private: true,
+          type: "module",
+          dependencies: { [packageName]: "file:" + archive, ...dependencies },
+        }),
+      );
+      run(
+        "npm",
+        [
+          "install",
+          "--registry=" + registry,
+          "--omit=optional",
+          "--ignore-scripts",
+          "--no-audit",
+          "--no-fund",
+        ],
+        consumer,
+      );
+      installedSdkCopies(consumer, manifest, bytes);
+      const installed = readJson(join(consumer, "package-lock.json")).packages;
+      for (const name of packages) {
+        const location = "node_modules/" + name;
+        assert.equal(installed[location]?.version, dependencies[name]);
+        assert.equal(
+          installed[location]?.integrity,
+          sourceLock[location].integrity,
+        );
+      }
+      writeNew(join(consumer, "connector-scope-check.mjs"), check);
+      run(
+        process.execPath,
+        ["connector-scope-check.mjs", connector],
+        consumer,
+        {
+          env: { ...process.env, NODE_PATH: "" },
+        },
+      );
+    }
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
+}
+
 function exerciseStage(directory, manifest) {
+  exerciseConnectorConsumers(directory, manifest);
   const fixture = join(directory, "checks");
   const paths = [
     "scripts/approve-payment-crl.mjs",

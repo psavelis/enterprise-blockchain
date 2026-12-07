@@ -16,6 +16,9 @@ const sdk = JSON.parse(
 );
 const optionalPeers = new Set([
   "./integrations",
+  "./integrations/fabric",
+  "./integrations/besu",
+  "./integrations/corda",
   "./shared/telemetry",
   "./shared/telemetry-sdk",
 ]);

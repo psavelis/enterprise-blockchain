@@ -450,3 +450,12 @@ export class BesuEthersClientSketch
     this.circuitBreaker.reset();
   }
 }
+
+export type {
+  IBesuProfileFactory,
+  IBesuProviderFactory,
+  IBesuGasEstimator,
+  IBesuTransactionBuilder,
+  IBesuTransactionSender,
+  IBesuHealthChecker,
+} from "./ports.js";

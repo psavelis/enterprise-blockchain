@@ -347,3 +347,10 @@ function extractGrpcErrorCode(err: unknown): string {
   }
   return "UNKNOWN";
 }
+
+export type {
+  IFabricProfileFactory,
+  IFabricConnectionFactory,
+  IFabricGatewayFactory,
+  IFabricProposalBuilder,
+} from "./ports.js";

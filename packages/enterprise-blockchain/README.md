@@ -372,7 +372,10 @@ console.log("Valid spend proof:", verification.valid); // true
 | `@psavelis/enterprise-blockchain/traceability`         | Supply-chain traceability (food/pharma)               |
 | `@psavelis/enterprise-blockchain/aid-settlement`       | Aid voucher reconciliation (humanitarian)             |
 | `@psavelis/enterprise-blockchain/protocols`            | Fabric/Besu/Corda adapter interfaces                  |
-| `@psavelis/enterprise-blockchain/integrations`         | SDK clients with circuit breaker patterns             |
+| `@psavelis/enterprise-blockchain/integrations`         | Combined Fabric, Besu and Corda clients               |
+| `@psavelis/enterprise-blockchain/integrations/fabric`  | Fabric Gateway client                                 |
+| `@psavelis/enterprise-blockchain/integrations/besu`    | Besu JSON-RPC client                                  |
+| `@psavelis/enterprise-blockchain/integrations/corda`   | Corda REST gateway client                             |
 | `@psavelis/enterprise-blockchain/shared`               | Utilities, crypto primitives, stores                  |
 | `@psavelis/enterprise-blockchain/shared/telemetry`     | createTracer, createMeter, withSpan helpers           |
 | `@psavelis/enterprise-blockchain/shared/telemetry-sdk` | OpenTelemetry SDK initialization                      |
@@ -420,20 +423,28 @@ Strict hexagonal architecture with clean domain/ports/adapters separation. Domai
 
 ## Peer Dependencies
 
-Protocol-specific SDKs are optional peer dependencies:
+Use the entry point for the rail your application needs. The aggregate `/integrations` entry remains available for applications that use the combined exports and install the Fabric, Besu and instrumentation peers.
 
-```bash
-# For STARK proofs (starknet.js)
+| Connector import       | Runtime peers for the connector                                             |
+| ---------------------- | --------------------------------------------------------------------------- |
+| `/integrations/fabric` | `@hyperledger/fabric-gateway`, `@grpc/grpc-js`, and the instrumentation API |
+| `/integrations/besu`   | `ethers` and the instrumentation API                                        |
+| `/integrations/corda`  | The instrumentation API                                                     |
+
+Each connector uses `@opentelemetry/api` and `@opentelemetry/semantic-conventions` for instrumentation. Their exporter and SDK peers apply when using `/shared/telemetry-sdk`. The strict SDK profile refuses these connectors. Use a transport with deployment-specific approval before enabling a rail.
+
+```sh
+# Select the connector peers for your application
+npm install @opentelemetry/api @opentelemetry/semantic-conventions
+npm install @hyperledger/fabric-gateway @grpc/grpc-js  # Fabric
+npm install ethers                                     # Besu
+
+# Optional OTLP exporter and SDK
+npm install @opentelemetry/sdk-node @opentelemetry/sdk-metrics @opentelemetry/resources \
+  @opentelemetry/exporter-trace-otlp-http @opentelemetry/exporter-metrics-otlp-http
+
+# Optional Starknet proof adapter
 npm install starknet
-
-# For Besu/EVM integration
-npm install ethers
-
-# For Fabric integration
-npm install @hyperledger/fabric-gateway @grpc/grpc-js
-
-# For observability
-npm install @opentelemetry/api @opentelemetry/sdk-node
 ```
 
 ---
