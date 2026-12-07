@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type {
+  LedgerTransaction,
   OutboxEntry,
+  StarkProofGeneratorPort,
   SubmitTransactionOptions,
   Tier2BlockProof,
 } from "../modules/stark-settlement/src/index.js";
@@ -15,6 +17,9 @@ const {
   AggregatorService,
   SettlementService,
   StoneProofAdapter,
+  MockStarkAdapter,
+  FlexibleMockStarkAdapter,
+  StarknetProofAdapter,
   BitcoinTestnetAdapter,
   MockBitcoinAdapter,
   SolanaDevnetAdapter,
@@ -35,6 +40,12 @@ test("strict SDK rejects legacy proof dispatch and all built-in rail simulators 
   const aggregator = new AggregatorService(commercial);
   const settlement = new SettlementService(commercial);
   const verifier = new StoneProofAdapter(commercial.clock);
+  const simulators: StarkProofGeneratorPort[] = [
+    new MockStarkAdapter(commercial.clock),
+    new FlexibleMockStarkAdapter(commercial.clock),
+  ];
+  if (process.env.PAYMENT_PACKED_SDK !== "1")
+    simulators.push(new StarknetProofAdapter(commercial.clock));
   const markProcessing = t.mock.method(
     commercial.outboxStore,
     "markProcessing",
@@ -93,6 +104,27 @@ test("strict SDK rejects legacy proof dispatch and all built-in rail simulators 
       "Direct legacy ledger and proof operations refused before effects",
     );
     await assert.rejects(verifier.connect(), strictRefusal);
+    assert.throws(() => new MockStarkAdapter(commercial.clock), strictRefusal);
+    assert.throws(
+      () => new FlexibleMockStarkAdapter(commercial.clock),
+      strictRefusal,
+    );
+    assert.throws(
+      () => new StarknetProofAdapter(commercial.clock),
+      strictRefusal,
+    );
+    for (const simulator of simulators) {
+      assert.equal(simulator.proofMode, "mock");
+      await assert.rejects(
+        simulator.generateBaseProof({} as LedgerTransaction, "", ""),
+        strictRefusal,
+      );
+      await assert.rejects(simulator.aggregateTier1([]), strictRefusal);
+      await assert.rejects(simulator.aggregateTier2([]), strictRefusal);
+      await assert.rejects(simulator.verifyBlockProof(block), strictRefusal);
+      await assert.rejects(simulator.getVerificationKeyHash(), strictRefusal);
+    }
+    t.diagnostic("Direct simulated proof adapters refused strict operations");
     await assert.rejects(settlement.settleEntry(entry, block), strictRefusal);
     await assert.rejects(settlement.settleAllRails(block), strictRefusal);
     await assert.rejects(settlement.processRetries(), strictRefusal);
@@ -130,6 +162,9 @@ test("strict SDK rejects legacy proof dispatch and all built-in rail simulators 
     );
     process.env.PAYMENT_PROFILE = "commercial";
     assert.ok(createDefaultContext());
+    for (const simulator of simulators) {
+      assert.match(await simulator.getVerificationKeyHash(), /^[a-f0-9]{64}$/);
+    }
     assert.equal((await ledger.createAccount(account)).balance, 0n);
     assert.equal((await aggregator.processAggregation()).blockGenerated, false);
     assert.deepEqual((await settlement.settleAllRails(block)).results, []);

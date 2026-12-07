@@ -38,8 +38,8 @@ import type {
  * Port for STARK proof generation and verification.
  *
  * Implementations:
- * - StarknetProofAdapter: Real proof generation via starknet.js
- * - MockProofAdapter: Simulated proofs for testing
+ * - StarknetProofAdapter: Simulated batching and commitment checks via starknet.js
+ * - MockStarkAdapter and FlexibleMockStarkAdapter: Simulated proofs for testing
  */
 export interface StarkProofGeneratorPort {
   readonly proofMode?: "stone" | "mock";

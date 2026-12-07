@@ -289,12 +289,11 @@ export interface CreateContextOptions {
  *   tier2BatchSize: 2,
  * });
  *
- * // Custom adapters (clock must be passed to StarknetProofAdapter)
+ * // Simulated Starknet commitments with the in-memory demo store
  * const clock = new SystemClock();
- * const prodCtx = createDefaultContext({
+ * const starknetDemo = createDefaultContext({
  *   clock,
  *   starkProver: new StarknetProofAdapter(clock),
- *   ledgerStore: new PostgresLedgerStore(connectionString),
  * });
  * ```
  */
@@ -355,8 +354,8 @@ export interface ProductionContextOptions extends Omit<
 /**
  * Create a context for production with full batch sizes.
  *
- * By default, uses the StoneProofAdapter for real STARK proof generation.
- * Set useMockProver: true to use the mock adapter for testing without Docker.
+ * The default Stone adapter uses an enrolled local verifier for externally
+ * generated proofs. Set useMockProver: true for simulated testing.
  *
  * Requires 128 * 64 = 8,192 transactions per block proof.
  */
