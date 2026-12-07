@@ -32,6 +32,10 @@ import {
   readStagingRecoveryStateSha384,
   signStagingApproval,
   StagingStore,
+  BankKeyDirectory,
+  MlDsaSigner,
+  encodeBankKeyRecord,
+  type BankKeyRecord,
 } from "./fixtures/staging-fixture-sdk.js";
 
 test("verified backup recovery preserves balances, replay protection and revocations", async (t) => {
@@ -528,5 +532,147 @@ test("encrypted backups authenticate the approved archive and its key version ac
     }
   } finally {
     fx.close();
+  }
+});
+
+test("strict bank key retirement survives authenticated journal recovery", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "pay-key-history-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const dsa = new MlDsaSigner();
+  const root = dsa.generateKeyPair("ml-dsa-87");
+  const registrar = Buffer.from(root.publicKey);
+  const sign = (record: BankKeyRecord) =>
+    Buffer.from(
+      dsa.sign(encodeBankKeyRecord(record), root.secretKey, "ml-dsa-87")
+        .signature,
+    );
+  const before: BankKeyRecord = {
+    subject: "fixture-bank",
+    purpose: "instruction-signing",
+    handle: "fixture-original",
+    algorithm: "ML-DSA-87",
+    publicKey: Buffer.from(dsa.generateKeyPair("ml-dsa-87").publicKey).toString(
+      "base64",
+    ),
+    x25519Spki: "",
+    revision: 1,
+    validFrom: 0,
+    validUntil: 20,
+    revoked: false,
+  };
+  const revoked = { ...before, revision: 2, revoked: true };
+  const relabeled = { ...before, revision: 3, handle: "fixture-relabeled" };
+  const replacement = {
+    ...relabeled,
+    handle: "fixture-replacement",
+    publicKey: Buffer.from(dsa.generateKeyPair("ml-dsa-87").publicKey).toString(
+      "base64",
+    ),
+  };
+
+  const sender = new BankKeyDirectory(registrar, () => 10, "cnsa-2.0");
+  sender.publish(before, sign(before));
+  sender.publish(revoked, sign(revoked));
+  assert.throws(
+    () => sender.publish(relabeled, sign(relabeled)),
+    /reused custody public key/,
+  );
+  assert.throws(
+    () => sender.resolve(before.subject, before.purpose),
+    /unavailable/,
+  );
+  sender.publish(replacement, sign(replacement));
+  assert.equal(
+    sender.resolve(before.subject, before.purpose).handle,
+    replacement.handle,
+  );
+
+  const database = join(dir, "bank-history.sqlite");
+  const store = new StagingStore(database, registrar, () => 10);
+  try {
+    store.enroll(before, sign(before).toString("base64"));
+    store.enroll(revoked, sign(revoked).toString("base64"));
+    assert.throws(
+      () => store.enroll(relabeled, sign(relabeled).toString("base64")),
+      /reused custody public key/,
+    );
+    const reusedHandle = { ...replacement, handle: before.handle };
+    assert.throws(
+      () => store.enroll(reusedHandle, sign(reusedHandle).toString("base64")),
+      /reused custody handle/,
+    );
+    store.enroll(replacement, sign(replacement).toString("base64"));
+    const reusedRoleKey: BankKeyRecord = {
+      ...replacement,
+      purpose: "settlement-receipt",
+      revision: 1,
+      handle: "fixture-other-purpose",
+    };
+    assert.throws(
+      () => store.enroll(reusedRoleKey, sign(reusedRoleKey).toString("base64")),
+      /reused custody public key/,
+    );
+  } finally {
+    store.close();
+  }
+
+  // A signed row from the old journal format can describe previously reused material.
+  const historical = { ...relabeled, revision: 4 };
+  const legacyDb = new DatabaseSync(database);
+  try {
+    legacyDb
+      .prepare(
+        "INSERT INTO st_bank(subject,purpose,revision,handle,record,signature) VALUES(?,?,?,?,?,?)",
+      )
+      .run(
+        historical.subject,
+        historical.purpose,
+        historical.revision,
+        historical.handle,
+        JSON.stringify(historical),
+        sign(historical).toString("base64"),
+      );
+  } finally {
+    legacyDb.close();
+  }
+  const checkpoint = readStagingRecoveryStateSha384(database, registrar);
+  const backup = join(dir, "approved.sqlite");
+  const digest = await createStagingBackup(database, backup, registrar);
+  const restored = join(dir, "restored.sqlite");
+  await restoreStagingBackup(backup, restored, registrar, digest, checkpoint);
+  assert.equal(readStagingRecoveryStateSha384(restored, registrar), checkpoint);
+
+  const recovered = new StagingStore(restored, registrar, () => 10);
+  try {
+    const resolve = () =>
+      recovered.directory().resolve(before.subject, before.purpose);
+    assert.throws(resolve, /unavailable/);
+    const retiredInRestore = {
+      ...replacement,
+      revision: 5,
+      handle: "fixture-used-material",
+    };
+    assert.throws(
+      () =>
+        recovered.enroll(
+          retiredInRestore,
+          sign(retiredInRestore).toString("base64"),
+        ),
+      /reused custody public key/,
+    );
+    const fresh = {
+      ...retiredInRestore,
+      handle: "fixture-fresh",
+      publicKey: Buffer.from(
+        dsa.generateKeyPair("ml-dsa-87").publicKey,
+      ).toString("base64"),
+    };
+    recovered.enroll(fresh, sign(fresh).toString("base64"));
+    assert.equal(resolve().handle, fresh.handle);
+    t.diagnostic(
+      "Signed bank-key history preserved without reactivating retired credential material",
+    );
+  } finally {
+    recovered.close();
   }
 });

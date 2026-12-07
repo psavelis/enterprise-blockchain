@@ -442,17 +442,24 @@ function receiveStrict(): SettlementInstruction {
     /Invalid algorithm/,
   );
   const wrongSigner = dsaSigner.generateKeyPair("ml-dsa-87");
+  const wrongSignerDirectory = new BankKeyDirectory(
+    registrar.publicKey,
+    enrollmentClock,
+    profile.name,
+  );
   publish(
     {
       ...signing,
       publicKey: Buffer.from(wrongSigner.publicKey).toString("base64"),
     },
-    2,
+    1,
     false,
-    wrongDirectory,
+    wrongSignerDirectory,
   );
+  publish(decryption, 1, false, wrongSignerDirectory);
   assert.throws(
-    () => sealCnsaPayment(wrongDirectory, sender, route, instructionBytes),
+    () =>
+      sealCnsaPayment(wrongSignerDirectory, sender, route, instructionBytes),
     /signing key mismatch/,
   );
 

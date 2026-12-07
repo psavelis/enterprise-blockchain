@@ -336,17 +336,18 @@ export class StagingStore {
     }
   }
   directory(): BankKeyDirectory {
-    const directory = new BankKeyDirectory(
+    return BankKeyDirectory.fromStrictJournal(
       this.#root,
+      this.signedEnrollments(),
       this.now,
-      STAGING_PROFILE,
     );
+  }
+  private *signedEnrollments(): Iterable<readonly [BankKeyRecord, Uint8Array]> {
     for (const row of this.#enrollments.iterate())
-      directory.publish(
+      yield [
         JSON.parse(String(row.record)) as BankKeyRecord,
         Buffer.from(String(row.signature), "base64"),
-      );
-    return directory;
+      ];
   }
   enroll(record: BankKeyRecord, signature: string) {
     this.transaction(() => {
@@ -364,31 +365,6 @@ export class StagingStore {
         throw new Error("Invalid staged bank enrollment");
       const directory = this.directory();
       directory.publish(record, Buffer.from(signature, "base64"));
-      const previous = this.#db
-        .prepare(
-          "SELECT record FROM st_bank WHERE handle=? ORDER BY id DESC LIMIT 1",
-        )
-        .get(record.handle);
-      if (record.revoked) {
-        const current = this.#db
-          .prepare(
-            "SELECT handle FROM st_bank WHERE subject=? AND purpose=? ORDER BY revision DESC LIMIT 1",
-          )
-          .get(record.subject, record.purpose);
-        if (!previous || current?.handle !== record.handle)
-          throw new Error("Revocation requires current custody handle");
-      }
-      if (previous) {
-        const prior = JSON.parse(String(previous.record)) as BankKeyRecord;
-        if (
-          !record.revoked ||
-          prior.revoked ||
-          prior.purpose !== record.purpose ||
-          prior.subject !== record.subject ||
-          prior.publicKey !== record.publicKey
-        )
-          throw new Error("Retired or reused custody handle");
-      }
       this.#db
         .prepare(
           "INSERT INTO st_bank(subject,purpose,revision,handle,record,signature) VALUES(?,?,?,?,?,?)",

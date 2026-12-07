@@ -10,6 +10,7 @@ const sdk: typeof import("../../modules/mpc/src/index.js") =
     : await import("../../modules/mpc/src/index.js");
 export const {
   MlDsaSigner,
+  BankKeyDirectory,
   KyberKem,
   encodeBankKeyRecord,
   encodeManagedCustodyReceipt,

@@ -1,4 +1,4 @@
-import { createPublicKey, randomUUID } from "node:crypto";
+import { createHash, createPublicKey, randomUUID } from "node:crypto";
 import { MlDsaSigner } from "./dsa.js";
 import { HybridKem } from "./hybrid-kem.js";
 import { ML_KEM_SIZES } from "./kyber.js";
@@ -55,6 +55,9 @@ export function encodeBankKeyRecord(r: BankKeyRecord): Buffer {
 export class BankKeyDirectory {
   readonly #root: Uint8Array;
   readonly #records = new Map<string, Readonly<BankKeyRecord>>();
+  readonly #usedHandles = new Set<string>();
+  readonly #usedPublicKeys = new Set<string>();
+  readonly #blockedEnrollments = new Set<string>();
   constructor(
     rootPublicKey: Uint8Array,
     private readonly now = Date.now,
@@ -64,7 +67,32 @@ export class BankKeyDirectory {
       throw new Error("Invalid registrar key for payment profile");
     this.#root = Uint8Array.from(rootPublicKey);
   }
+  /** Rebuild from the complete signed journal. Historical conflicts cannot authorize operations. */
+  static fromStrictJournal(
+    rootPublicKey: Uint8Array,
+    entries: Iterable<readonly [BankKeyRecord, Uint8Array]>,
+    now = Date.now,
+  ): BankKeyDirectory {
+    const directory = new BankKeyDirectory(
+      rootPublicKey,
+      now,
+      CNSA_PAYMENT.name,
+    );
+    for (const [record, signature] of entries) {
+      directory.#apply(record, signature, true);
+    }
+    return directory;
+  }
+
   publish(record: BankKeyRecord, signature: Uint8Array): void {
+    this.#apply(record, signature, false);
+  }
+
+  #apply(
+    record: BankKeyRecord,
+    signature: Uint8Array,
+    fromJournal: boolean,
+  ): void {
     const id = JSON.stringify([record.subject, record.purpose]);
     const current = this.#records.get(id);
     if (
@@ -95,6 +123,12 @@ export class BankKeyDirectory {
     )
       throw new Error("Invalid algorithm for purpose");
     if (config === CNSA_PAYMENT) {
+      if (
+        !record.subject ||
+        !record.handle ||
+        typeof record.revoked !== "boolean"
+      )
+        throw new Error("Invalid strict bank enrollment");
       const key = Buffer.from(record.publicKey, "base64");
       const size = isEnvelope
         ? ML_KEM_SIZES["ml-kem-1024"].publicKey
@@ -105,20 +139,47 @@ export class BankKeyDirectory {
         record.x25519Spki !== ""
       )
         throw new Error("Invalid key encoding for payment profile");
+      const fingerprint = createHash("sha384").update(key).digest("hex");
+      const problem = this.#custodyHistoryError(record, current, fingerprint);
+      if (problem && !fromJournal) throw new Error(problem);
+      if (problem) this.#blockedEnrollments.add(id);
+      else this.#blockedEnrollments.delete(id);
+      this.#usedHandles.add(record.handle);
+      this.#usedPublicKeys.add(fingerprint);
     }
     this.#records.set(id, Object.freeze({ ...record }));
   }
+  #custodyHistoryError(
+    record: BankKeyRecord,
+    current: Readonly<BankKeyRecord> | undefined,
+    fingerprint: string,
+  ): string | undefined {
+    if (record.revoked) {
+      if (!current || current.handle !== record.handle)
+        return "Revocation requires current custody handle";
+      if (current.revoked || current.publicKey !== record.publicKey)
+        return "Retired or reused custody handle";
+      return;
+    }
+    if (this.#usedHandles.has(record.handle))
+      return "Retired or reused custody handle";
+    if (this.#usedPublicKeys.has(fingerprint))
+      return "Retired or reused custody public key";
+  }
+
   resolve(
     subject: string,
     purpose: BankKeyPurpose,
     handle?: string,
   ): Readonly<BankKeyRecord> {
-    const record = this.#records.get(JSON.stringify([subject, purpose]));
+    const id = JSON.stringify([subject, purpose]);
+    const record = this.#records.get(id);
     const now = this.now();
     if (
       !record ||
       (handle !== undefined && record.handle !== handle) ||
       record.revoked ||
+      this.#blockedEnrollments.has(id) ||
       now < record.validFrom ||
       now >= record.validUntil
     )
