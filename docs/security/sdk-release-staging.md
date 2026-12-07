@@ -23,11 +23,11 @@ The Publish Library workflow builds one tarball from the approved checkout and s
 }
 ```
 
-The workflow checks those settings through GitHub's read-only API before building and rechecks before signing, candidate publication and promotion. Save its configuration receipt with the GitHub job approvals for the release. You can also check the environment settings locally.
+The workflow checks those settings through GitHub's read-only API before building and during signing, staging, registry verification and promotion. It compares the checked-out commit and the dispatched SHA with the current protected default-branch commit. Both registry write commands repeat that approval check before invoking npm. Save its configuration receipt with the GitHub job approvals for the release. You can also check the environment settings locally.
 
 ```sh
 GITHUB_REPOSITORY=psavelis/enterprise-blockchain GITHUB_REF=refs/heads/main \
-  node scripts/sdk-release-approvals.mjs
+  GITHUB_SHA="$(git rev-parse HEAD)" node scripts/sdk-release-approvals.mjs
 ```
 
 ## Prepare and sign the exact candidate

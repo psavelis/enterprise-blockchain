@@ -100,11 +100,12 @@ jobs:
           SDK_REQUEST_RUN_ID: ${{ inputs.request_run_id }}
         run: |
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SDK_REQUEST_RUN_ID" |
-            jq -e --arg repo "$GITHUB_REPOSITORY" --arg sha "$GITHUB_SHA" '
+            jq -e --arg repo "$GITHUB_REPOSITORY" --arg sha "$GITHUB_SHA" --arg branch "$GITHUB_REF_NAME" '
               .path == ".github/workflows/publish-library.yml" and
               .event == "workflow_dispatch" and
               .conclusion == "success" and
-              .head_repository.full_name == $repo and .head_sha == $sha
+              .head_repository.full_name == $repo and
+              .head_branch == $branch and .head_sha == $sha
             ' >/dev/null
       - uses: actions/download-artifact@v4
         if: inputs.request_run_id != ''
@@ -195,6 +196,10 @@ jobs:
         run: |
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           npm ci --ignore-scripts
+      - name: Recheck current SDK release source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/sdk-release-approvals.mjs
       - id: install
         name: Verify the signed tarball and exercise a clean consumer
         env:
@@ -241,6 +246,7 @@ jobs:
         env:
           SDK_RELEASE_POLICY: ${{ vars.SDK_RELEASE_POLICY }}
           SDK_STAGED_SHA384: ${{ needs.stage.outputs.sha384 }}
+          GH_TOKEN: ${{ github.token }}
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: node scripts/sdk-release.mjs publish-candidate "$RUNNER_TEMP/sdk"
 
@@ -260,6 +266,10 @@ jobs:
         with:
           name: sdk-signed
           path: ${{ runner.temp }}/sdk
+      - name: Recheck current SDK release source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/sdk-release-approvals.mjs
       - name: Verify public registry bytes with staging trust
         env:
           SDK_RELEASE_POLICY: ${{ vars.SDK_RELEASE_POLICY }}
@@ -302,6 +312,7 @@ jobs:
           SDK_RELEASE_POLICY: ${{ vars.SDK_RELEASE_POLICY }}
           SDK_STAGED_SHA384: ${{ needs.stage.outputs.sha384 }}
           SDK_EXPECTED_LATEST: ${{ vars.SDK_EXPECTED_LATEST }}
+          GH_TOKEN: ${{ github.token }}
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
           node scripts/sdk-release.mjs promote "$RUNNER_TEMP/sdk" > "$RUNNER_TEMP/sdk-promotion.json"

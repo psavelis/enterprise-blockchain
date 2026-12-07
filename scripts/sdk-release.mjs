@@ -33,6 +33,7 @@ import {
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { stripTypeScriptTypes } from "node:module";
+import { checkHostedReleaseSource } from "./sdk-release-approvals.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 export const packageName = "@psavelis/enterprise-blockchain";
@@ -293,7 +294,25 @@ export async function verifyRegistry(directory, policy, stagedDigest) {
   return { ...manifest, tarball, integrity };
 }
 
-function addLatestTag(version) {
+async function authorizeRegistryWrite(expectedRevision) {
+  const checkout = revision();
+  assert.equal(
+    checkout,
+    expectedRevision,
+    "SDK checkout changed after artifact verification",
+  );
+  await checkHostedReleaseSource(checkout);
+}
+
+function registryWriteEnvironment() {
+  const environment = { ...process.env };
+  delete environment.GH_TOKEN;
+  delete environment.GITHUB_TOKEN;
+  return environment;
+}
+
+async function addLatestTag(version, approvedRevision) {
+  await authorizeRegistryWrite(approvedRevision);
   const directory = mkdtempSync(join(tmpdir(), ".sdk-npm-promote-"));
   try {
     run(
@@ -306,7 +325,10 @@ function addLatestTag(version) {
         "--registry=" + registry,
       ],
       directory,
-      { stdio: ["ignore", "ignore", "inherit"] },
+      {
+        stdio: ["ignore", "ignore", "inherit"],
+        env: registryWriteEnvironment(),
+      },
     );
   } finally {
     rmSync(directory, { recursive: true, force: true });
@@ -344,7 +366,7 @@ export async function promoteLatest(
       expectedLatest,
       "Public npm latest tag changed since release approval",
     );
-    setLatest(receipt.version);
+    await setLatest(receipt.version, receipt.revision);
     assert.equal(
       await latest(),
       receipt.version,
@@ -845,7 +867,7 @@ function exerciseStage(directory, manifest) {
   );
 }
 
-export function stageOrPromote(
+export async function stageOrPromote(
   operation,
   directory,
   policy,
@@ -898,6 +920,8 @@ export function stageOrPromote(
         }
       }
     } else {
+      if (operation === "publish-candidate")
+        await authorizeRegistryWrite(manifest.revision);
       run(
         "npm",
         [
@@ -911,6 +935,7 @@ export function stageOrPromote(
           ...(operation === "dry-run" ? ["--dry-run"] : []),
         ],
         isolated,
+        { env: registryWriteEnvironment() },
       );
     }
     console.log(JSON.stringify({ operation, ...manifest }));
@@ -920,7 +945,7 @@ export function stageOrPromote(
   }
 }
 
-function main() {
+async function main() {
   const [op, dir, destination] = process.argv.slice(2);
   assert.ok(dir, "Pass an SDK artifact directory");
   const directory = resolve(dir);
@@ -1011,7 +1036,7 @@ function main() {
     ).then((receipt) =>
       console.log(JSON.stringify({ operation: op, ...receipt })),
     );
-  const digest = stageOrPromote(
+  const digest = await stageOrPromote(
     op,
     directory,
     policy,

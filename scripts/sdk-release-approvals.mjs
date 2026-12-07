@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
 
 const upstream = "psavelis/enterprise-blockchain";
@@ -49,13 +50,18 @@ async function checkEnvironment(name, defaultBranch, read) {
 }
 
 export async function checkReleaseApprovals(
-  { repository, ref, token },
+  { repository, ref, revision, token },
   request = fetch,
 ) {
   assert.equal(
     repository,
     upstream,
     "SDK release requires the upstream repository",
+  );
+
+  assert.ok(
+    typeof revision === "string" && /^[a-f0-9]{40}$/.test(revision),
+    "SDK release requires an exact source commit SHA",
   );
 
   async function read(path) {
@@ -88,23 +94,35 @@ export async function checkReleaseApprovals(
     "SDK release requires the default branch",
   );
 
-  const checks = [
-    (async () => {
-      const observed = await read("/branches/" + encodeURIComponent(branch));
-      assert.ok(
-        observed.name === branch && observed.protected === true,
-        "Enable protection for the default branch",
-      );
-    })(),
-    ...environments.map((name) => checkEnvironment(name, branch, read)),
-  ];
-  const results = await Promise.allSettled(checks);
-  const labels = [branch, ...environments];
+  const results = await Promise.allSettled(
+    environments.map((name) => checkEnvironment(name, branch, read)),
+  );
   const problems = results.flatMap((result, index) =>
     result.status === "rejected"
-      ? [labels[index] + ": " + result.reason.message]
+      ? [environments[index] + ": " + result.reason.message]
       : [],
   );
+  try {
+    // Check the latest protected ref after the environment reads.
+    const current = await read("");
+    assert.equal(
+      current.default_branch,
+      branch,
+      "Default branch changed during release checks",
+    );
+    const observed = await read("/branches/" + encodeURIComponent(branch));
+    assert.ok(
+      observed.name === branch && observed.protected === true,
+      "Enable protection for the default branch",
+    );
+    assert.equal(
+      observed.commit?.sha,
+      revision,
+      "Dispatched SDK revision is no longer the current default-branch commit",
+    );
+  } catch (error) {
+    problems.unshift(branch + ": " + error.message);
+  }
   assert.ok(
     !problems.length,
     "SDK release approval check failed:\n" + problems.join("\n"),
@@ -112,8 +130,30 @@ export async function checkReleaseApprovals(
   return {
     repository,
     ref,
-    environments: results.slice(1).map((result) => result.value),
+    revision,
+    environments: results.map((result) => result.value),
   };
+}
+
+export function checkHostedReleaseSource(
+  checkoutRevision,
+  environment = process.env,
+  request = fetch,
+) {
+  assert.equal(
+    checkoutRevision,
+    environment.GITHUB_SHA,
+    "SDK checkout must match the dispatched revision",
+  );
+  return checkReleaseApprovals(
+    {
+      repository: environment.GITHUB_REPOSITORY,
+      ref: environment.GITHUB_REF,
+      revision: checkoutRevision,
+      token: environment.GH_TOKEN,
+    },
+    request,
+  );
 }
 
 if (
@@ -121,11 +161,11 @@ if (
   pathToFileURL(process.argv[1]).href === import.meta.url
 ) {
   try {
-    const result = await checkReleaseApprovals({
-      repository: process.env.GITHUB_REPOSITORY,
-      ref: process.env.GITHUB_REF,
-      token: process.env.GH_TOKEN,
-    });
+    const checkout = execFileSync("git", ["rev-parse", "HEAD"], {
+      cwd: new URL("../", import.meta.url),
+      encoding: "utf8",
+    }).trim();
+    const result = await checkHostedReleaseSource(checkout);
     console.log(JSON.stringify(result));
   } catch (error) {
     console.error(error.message);

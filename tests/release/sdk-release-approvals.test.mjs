@@ -1,10 +1,19 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { checkReleaseApprovals } from "../../scripts/sdk-release-approvals.mjs";
+import {
+  checkHostedReleaseSource,
+  checkReleaseApprovals,
+} from "../../scripts/sdk-release-approvals.mjs";
 
 const repository = "psavelis/enterprise-blockchain";
-const context = { repository, ref: "refs/heads/main", token: "fixture-token" };
+const revision = "1".repeat(40);
+const context = {
+  repository,
+  ref: "refs/heads/main",
+  revision,
+  token: "fixture-token",
+};
 const prefix = "https://api.github.com/repos/" + repository;
 const signing = "/environments/sdk-release-signing";
 const staging = "/environments/sdk-staging";
@@ -37,7 +46,10 @@ function fixture(override = () => {}) {
   };
   const responses = new Map([
     ["", { default_branch: "main" }],
-    ["/branches/main", { name: "main", protected: true }],
+    [
+      "/branches/main",
+      { name: "main", protected: true, commit: { sha: revision } },
+    ],
     [signing, environment("sdk-release-signing")],
     [staging, sdkStaging],
     [promotion, environment("sdk-promotion")],
@@ -60,12 +72,54 @@ test("SDK release approvals accept independent reviews and restricted branches",
   assert.deepEqual(await checkReleaseApprovals(context, fixture()), {
     repository,
     ref: "refs/heads/main",
+    revision,
     environments: [
       { name: "sdk-release-signing", branches: "protected" },
       { name: "sdk-staging", branches: "default-only" },
       { name: "sdk-promotion", branches: "protected" },
     ],
   });
+});
+
+test("SDK release approval binds checkout and dispatch to the current protected commit", async () => {
+  const env = {
+    GITHUB_REPOSITORY: repository,
+    GITHUB_REF: context.ref,
+    GITHUB_SHA: revision,
+    GH_TOKEN: context.token,
+  };
+  assert.equal(
+    (await checkHostedReleaseSource(revision, env, fixture())).revision,
+    revision,
+  );
+  assert.throws(
+    () => checkHostedReleaseSource("2".repeat(40), env, fixture()),
+    /checkout must match the dispatched revision/,
+  );
+  await assert.rejects(
+    checkReleaseApprovals({ ...context, revision: "main" }, fixture()),
+    /requires an exact source commit SHA/,
+  );
+  await assert.rejects(
+    checkHostedReleaseSource(
+      revision,
+      env,
+      fixture((data) => {
+        data.get("/branches/main").commit.sha = "3".repeat(40);
+      }),
+    ),
+    /no longer the current default-branch commit/,
+  );
+  const live = fixture();
+  let repositoryReads = 0;
+  await assert.rejects(
+    checkHostedReleaseSource(revision, env, (url, options) => {
+      if (url === prefix && ++repositoryReads === 2)
+        return Response.json({ default_branch: "replacement" });
+      return live(url, options);
+    }),
+    /Default branch changed during release checks/,
+  );
 });
 
 test("SDK release approvals refuse unapproved repository and refs", async () => {

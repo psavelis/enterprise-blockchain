@@ -35,8 +35,8 @@ try {
     publicKey,
     sign(null, manifest, privateKey),
   );
-  const stagedDigest = stageOrPromote("stage", directory, policy);
-  stageOrPromote(
+  const stagedDigest = await stageOrPromote("stage", directory, policy);
+  await stageOrPromote(
     "install",
     directory,
     policy,
@@ -49,7 +49,7 @@ try {
     process.env.npm_config_offline = "true";
     process.env.npm_config_cache = join(scratch, "simulated-registry-cache");
   }
-  stageOrPromote("dry-run", directory, policy, stagedDigest);
+  await stageOrPromote("dry-run", directory, policy, stagedDigest);
   if (retained)
     console.log(
       "Retained signed artifact and local public test policy in",

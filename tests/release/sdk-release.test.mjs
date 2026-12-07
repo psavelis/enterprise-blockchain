@@ -108,14 +108,17 @@ test("release verification uses independent trust and the exact staged bytes", a
     verifyArtifact(rotated, afterRotation).manifest.signer,
     afterRotation.signers[1].id,
   );
-  assert.throws(
-    () => stageOrPromote("dry-run", first, policy, "0".repeat(96)),
+  await assert.rejects(
+    stageOrPromote("dry-run", first, policy, "0".repeat(96)),
     /exact digest/,
   );
-  assert.throws(() => stageOrPromote("dry-run", first, policy), /exact digest/);
+  await assert.rejects(
+    stageOrPromote("dry-run", first, policy),
+    /exact digest/,
+  );
   const destination = join(scratch, "deployment");
-  assert.throws(
-    () => stageOrPromote("install", first, policy, undefined, destination),
+  await assert.rejects(
+    stageOrPromote("install", first, policy, undefined, destination),
     /exact digest/,
   );
   assert.throws(() => readFileSync(join(destination, "payment.js")), /ENOENT/);
@@ -137,9 +140,34 @@ test("release verification uses independent trust and the exact staged bytes", a
   let registryBytes = active.bytes;
   let registryStatus = 200;
   let latest = "1.2.0";
+  const github = "https://api.github.com/repos/psavelis/enterprise-blockchain";
+  let branchHead = policy.revision;
   const fetchMock = t.mock.method(globalThis, "fetch", async (url, options) => {
     assert.equal(options.redirect, "error");
     assert.equal(options.cache, "no-store");
+    if (url === github) return Response.json({ default_branch: "main" });
+    if (url === github + "/branches/main")
+      return Response.json({
+        name: "main",
+        protected: true,
+        commit: { sha: branchHead },
+      });
+    if (url.startsWith(github + "/environments/"))
+      return Response.json({
+        name: url.split("/").at(-1),
+        can_admins_bypass: false,
+        protection_rules: [
+          {
+            type: "required_reviewers",
+            prevent_self_review: true,
+            reviewers: [{ type: "User", reviewer: { id: 1 } }],
+          },
+        ],
+        deployment_branch_policy: {
+          protected_branches: true,
+          custom_branch_policies: false,
+        },
+      });
     if (url === distTagsUrl) return Response.json({ "dist-tags": { latest } });
     if (url === metadataUrl)
       return Response.json(metadata, { status: registryStatus });
@@ -180,6 +208,48 @@ test("release verification uses independent trust and the exact staged bytes", a
   metadata.dist.integrity =
     "sha512-" + createHash("sha512").update(active.bytes).digest("base64");
   const staged = active.manifest.sha384;
+  // Capture registry mutations without letting the fixture invoke real npm.
+  const shimDirectory = join(scratch, "registry-shim");
+  const mutations = join(scratch, "registry-mutations.txt");
+  mkdirSync(shimDirectory);
+  const shim =
+    '#!/bin/sh\ntest -z "$GH_TOKEN" -a -z "$GITHUB_TOKEN" || exit 17\nprintf "%s\\n" "$@" >> "$SDK_TEST_MUTATIONS"\n';
+  writeFileSync(join(shimDirectory, "npm"), shim, { mode: 0o700 });
+  const context = {
+    GITHUB_REPOSITORY: "psavelis/enterprise-blockchain",
+    GITHUB_REF: "refs/heads/main",
+    GITHUB_SHA: policy.revision,
+    GH_TOKEN: "fixture",
+    SDK_TEST_MUTATIONS: mutations,
+    PATH: shimDirectory + ":" + process.env.PATH,
+  };
+  const originalEnvironment = Object.fromEntries(
+    Object.keys(context).map((key) => [key, process.env[key]]),
+  );
+  t.after(() => {
+    for (const [key, value] of Object.entries(originalEnvironment)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+  Object.assign(process.env, context);
+  await stageOrPromote("publish-candidate", first, policy, staged);
+  const observedPublication = readFileSync(mutations, "utf8");
+  assert.match(observedPublication, /^publish\n/);
+  assert.match(observedPublication, /--tag=release-candidate/);
+
+  branchHead = "0".repeat(40);
+  await assert.rejects(
+    stageOrPromote("publish-candidate", first, policy, staged),
+    /no longer the current default-branch commit/,
+  );
+  await assert.rejects(
+    promoteLatest(first, policy, staged, "1.2.0"),
+    /no longer the current default-branch commit/,
+  );
+  assert.equal(readFileSync(mutations, "utf8"), observedPublication);
+  branchHead = policy.revision;
+
   const tagWrites = [];
   const setLatest = (version) => {
     tagWrites.push(version);
