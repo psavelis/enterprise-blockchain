@@ -1,3 +1,4 @@
+import { requireCommercialPaymentProcess } from "../../../shared/src/payment-process-profile.js";
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 
 import type { SymmetricKeyEntry, WrappedKey } from "../domain/entities";
@@ -52,6 +53,7 @@ export class SymmetricKeyService {
    * For hardware HSM support, use generateSymmetricKeyAsync().
    */
   generateSymmetricKey(keyLabel: string): void {
+    requireCommercialPaymentProcess("Legacy HSM key wrapping");
     if (this.keyStore.has(keyLabel)) {
       throw new Error(`HSM key already exists: ${keyLabel}`);
     }
@@ -160,6 +162,7 @@ export class SymmetricKeyService {
     keyLabel: string,
     options?: SymmetricKeyGenOptions,
   ): Promise<void> {
+    requireCommercialPaymentProcess("Legacy HSM key wrapping");
     if (this.keyStore.has(keyLabel)) {
       throw new Error(`HSM key already exists: ${keyLabel}`);
     }
@@ -206,6 +209,7 @@ export class SymmetricKeyService {
     plaintextDek: Buffer,
     kekLabel: string,
   ): Promise<WrappedKey> {
+    requireCommercialPaymentProcess("Legacy HSM key wrapping");
     const kek = this.requireSymmetric(kekLabel);
     const wrappedAt = new Date().toISOString();
     // Select algorithm based on key size
@@ -265,6 +269,7 @@ export class SymmetricKeyService {
    * after use via `dekBuffer.fill(0)`.
    */
   async unwrapKeyAsync(wrapped: WrappedKey): Promise<Buffer> {
+    requireCommercialPaymentProcess("Legacy HSM key wrapping");
     const kek = this.requireSymmetric(wrapped.kekLabel);
     const iv = Buffer.from(wrapped.iv, "hex");
     const authTag = Buffer.from(wrapped.authTag, "hex");
@@ -357,6 +362,7 @@ export class SymmetricKeyService {
   // ---------------------------------------------------------------------------
 
   requireSymmetric(kekLabel: string): SymmetricKeyEntry {
+    requireCommercialPaymentProcess("Legacy HSM key wrapping");
     const entry = this.keyStore.get(kekLabel);
     if (!entry) {
       this.audit.record("keyLookup", kekLabel, "failed", "key not found");

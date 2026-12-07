@@ -1,3 +1,4 @@
+import { requireCommercialPaymentProcess } from "../../shared/src/payment-process-profile.js";
 import type { AttestationVerifier } from "./attestation";
 import { validateScriptLeaf } from "./script-leaf";
 /**
@@ -9,7 +10,7 @@ import { validateScriptLeaf } from "./script-leaf";
  * - ml-dsa-65-sig: Single ML-DSA-65 signature verification
  * - timelock: ML-DSA-65 signature + timestamp >= locktime
  * - multisig-ml-dsa: k-of-n threshold ML-DSA-65 signatures
- * - hsm-attested-sig: ML-DSA-65 signature + HSM attestation (placeholder)
+ * - hsm-attested-sig: ML-DSA-65 signature + an enrolled device challenge
  *
  * The interpreter returns a detailed audit trail for compliance.
  */
@@ -122,6 +123,7 @@ export interface InterpretScriptResult extends ScriptVerificationResult {
 export function interpretScript(
   options: InterpretScriptOptions,
 ): InterpretScriptResult {
+  requireCommercialPaymentProcess("Commercial P2MR spending");
   const { leaf, witness, message, currentTime } = options;
   const auditTrail: VerificationStep[] = [];
 

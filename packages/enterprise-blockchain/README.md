@@ -28,7 +28,7 @@ const decrypted = kem.decapsulate(ciphertext, secretKey, "ml-kem-768");
 
 The commercial payment examples use X25519 with ML-KEM-768 and ML-DSA-65. The opt-in strict staging profile uses ML-KEM-1024, ML-DSA-87, AES-256-GCM and SHA-384 with mutually authenticated TLS 1.3. Verify the signed archive from the approved revision and follow the installation and migration instructions before enabling settlement. The strict path refuses unqualified Fabric, Besu and Corda links. The Bitcoin, Solana and fiat adapters simulate settlement. [SDK migration](https://github.com/psavelis/enterprise-blockchain/blob/main/docs/security/sdk-production-readiness.md) · [Signed release instructions](https://github.com/psavelis/enterprise-blockchain/blob/main/docs/security/sdk-release-staging.md)
 
-Set `PAYMENT_PROFILE=cnsa-2.0` for strict payment processes. The process profile blocks unapproved connector I/O, built-in settlement simulations and the commercial TLS payment listener. For the strict Node.js transport, import the client and listener from the published subpath. Each hop needs operator-provisioned ML-DSA-87 leaf and trust anchor files, a sibling private key, a signed current CRL in `crlFile` and its independently approved SHA-384 digest in `crlSha384File`. Use separately enrolled peers for both legs of a relay.
+Set `PAYMENT_PROFILE=cnsa-2.0` for strict payment processes. The process profile blocks unapproved connector I/O, built-in settlement simulations, commercial TLS listeners, legacy HSM operations and P2MR spending or device attestation. For the strict Node.js transport, import the client and listener from the published subpath. Each hop needs operator-provisioned ML-DSA-87 leaf and trust anchor files, a sibling private key, a signed current CRL in `crlFile` and its independently approved SHA-384 digest in `crlSha384File`. Use separately enrolled peers for both legs of a relay.
 
 ```typescript
 import {
@@ -462,7 +462,7 @@ Apache 2.0
 
 The `/mpc` export includes `BankKeyDirectory` and `SoftwareBankKeyProvider` for signed bank key records and process-local signing and decapsulation handles. Device custody requires verification on the target hardware.
 
-The published `/hsm` entry point exports the in-memory HSM simulator. The optional native PKCS#11 adapter lives in the repository HSM module and supports classical operations. The PQ bank-key API is a software provider under `/mpc`.
+The published `/hsm` entry point exports the in-memory HSM simulator for the commercial profile. The repository’s optional classical PKCS#11 adapter also requires the commercial profile. The strict payment CLI uses the managed custody provider under `/mpc`, with an independently enrolled device attestation key. Read the [managed custody protocol](../../docs/security/staging-custody.md) for the bridge and enrollment requirements.
 
 ## Ledger authorization
 

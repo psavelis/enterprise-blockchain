@@ -1,3 +1,4 @@
+import { requireCommercialPaymentProcess } from "../shared/payment-process-profile.js";
 import { createHash, randomBytes } from "node:crypto";
 import { ml_dsa65 } from "@noble/post-quantum/ml-dsa.js";
 
@@ -31,6 +32,7 @@ export class AttestationVerifier {
   readonly #pending = new Map<string, AttestationChallenge>();
 
   constructor(trustedDeviceKey: Uint8Array) {
+    requireCommercialPaymentProcess("Commercial P2MR device attestation");
     this.#root = Uint8Array.from(trustedDeviceKey);
   }
 
@@ -39,6 +41,7 @@ export class AttestationVerifier {
     keyHash: string,
     spend: Uint8Array,
   ): AttestationChallenge {
+    requireCommercialPaymentProcess("Commercial P2MR device attestation");
     const issuedAt = Math.floor(Date.now() / 1000) * 1000;
     for (const [id, c] of this.#pending) {
       if (c.expiresAt < issuedAt) this.#pending.delete(id);
@@ -62,6 +65,7 @@ export class AttestationVerifier {
     spend: Uint8Array,
     now: number,
   ): boolean {
+    requireCommercialPaymentProcess("Commercial P2MR device attestation");
     try {
       const { nonce, signature } = JSON.parse(proof) as {
         nonce: string;

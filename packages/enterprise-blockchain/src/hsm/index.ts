@@ -45,6 +45,7 @@ export type {
 // InMemoryKeyStore, and InMemoryAuditLog behind the same public surface.
 // ---------------------------------------------------------------------------
 
+import { requireCommercialPaymentProcess } from "../shared/payment-process-profile.js";
 import type {
   HsmSlotConfig,
   HsmKeyPair,
@@ -79,6 +80,7 @@ export class HsmClient {
   private envelope: EnvelopeEncryptionService | null = null;
 
   initialize(config: HsmSlotConfig): void {
+    requireCommercialPaymentProcess("Legacy HSM initialization");
     if (config.slotId.trim().length === 0) {
       throw new Error("HSM initialize: slotId must not be empty");
     }

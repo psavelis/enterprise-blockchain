@@ -1,3 +1,4 @@
+import { requireCommercialPaymentProcess } from "../../shared/payment-process-profile.js";
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 
 import type { SymmetricKeyEntry, WrappedKey } from "../domain/entities.js";
@@ -20,6 +21,7 @@ export class SymmetricKeyService {
   ) {}
 
   generateSymmetricKey(keyLabel: string): void {
+    requireCommercialPaymentProcess("Legacy HSM key wrapping");
     if (this.keyStore.has(keyLabel)) {
       throw new Error(`HSM key already exists: ${keyLabel}`);
     }
@@ -105,6 +107,7 @@ export class SymmetricKeyService {
   }
 
   requireSymmetric(kekLabel: string): SymmetricKeyEntry {
+    requireCommercialPaymentProcess("Legacy HSM key wrapping");
     const entry = this.keyStore.get(kekLabel);
     if (!entry) {
       this.audit.record("keyLookup", kekLabel, "failed", "key not found");

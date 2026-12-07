@@ -1,3 +1,4 @@
+import { requireCommercialPaymentProcess } from "../../../shared/src/payment-process-profile.js";
 import { Contract, getBytes, type Signer } from "ethers";
 import {
   MerkleTree,
@@ -24,6 +25,7 @@ export class BesuSpendAuthority implements SpendAuthority {
     registryAddress: string,
     private readonly attestationVerifier?: AttestationVerifier,
   ) {
+    requireCommercialPaymentProcess("Commercial Besu P2MR authority");
     this.#registry = new Contract(
       registryAddress,
       [
@@ -39,6 +41,7 @@ export class BesuSpendAuthority implements SpendAuthority {
     proof: SpendProof,
     recipient: string,
   ): Promise<VerifiedSpend> {
+    requireCommercialPaymentProcess("Commercial Besu P2MR authority");
     // Snapshot caller-owned arrays before reading the chain asynchronously.
     proof = structuredClone(proof);
     const block = await this.signer.provider?.getBlock("latest");
