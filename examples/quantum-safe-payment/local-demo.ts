@@ -191,9 +191,12 @@ const dsaSigner = new MlDsaSigner();
 
 // The ceremony operator holds the registrar key. Each participant gets one provider.
 const registrar = dsaSigner.generateKeyPair(profile.signature);
+// Keep the synthetic directory on one clock while the demo checks envelope validation.
+const enrollmentTime = Date.now();
+const enrollmentClock = () => enrollmentTime;
 const directory = new BankKeyDirectory(
   registrar.publicKey,
-  Date.now,
+  enrollmentClock,
   profile.name,
 );
 const sender = new SoftwareBankKeyProvider(
@@ -213,8 +216,8 @@ function publish(
   const record = {
     ...key,
     revision,
-    validFrom: Date.now() - 1000,
-    validUntil: Date.now() + 300000,
+    validFrom: enrollmentTime - 1000,
+    validUntil: enrollmentTime + 300000,
     revoked,
   };
   const signature = dsaSigner.sign(
@@ -329,7 +332,7 @@ function receiveStrict(): SettlementInstruction {
   const wrong = new KyberKem().generateKeyPair("ml-kem-1024");
   const wrongDirectory = new BankKeyDirectory(
     registrar.publicKey,
-    Date.now,
+    enrollmentClock,
     profile.name,
   );
   publish(signing, 1, false, wrongDirectory);
