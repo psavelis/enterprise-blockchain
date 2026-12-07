@@ -325,10 +325,54 @@ test("downstream verification checks every installed SDK copy against the approv
   );
   const contents =
     'throw new Error("The verifier must not load the installed SDK");\n';
+  const pq = "@noble/post-quantum";
+  const hashes = "@noble/hashes";
+  const mocks = new Map([
+    [pq, "0.7.1"],
+    [hashes, "2.4.0"],
+  ]);
+  const providers = Object.fromEntries(
+    [...mocks].map(([name, version]) => {
+      const metadata = JSON.stringify({ name, version });
+      const integrity =
+        "sha512-" + createHash("sha512").update(metadata).digest("base64");
+      const filesSha384 = createHash("sha384")
+        .update(
+          JSON.stringify([
+            ["index.js", createHash("sha384").update(contents).digest("hex")],
+            [
+              "package.json",
+              createHash("sha384").update(metadata).digest("hex"),
+            ],
+          ]),
+        )
+        .digest("hex");
+      return [
+        name,
+        {
+          name,
+          version,
+          integrity,
+          filesSha384,
+          dependencies: name === pq ? [hashes] : [],
+        },
+      ];
+    }),
+  );
   writeFileSync(join(source, "index.js"), contents);
   writeFileSync(
     join(source, "package.json"),
-    JSON.stringify({ name: packageName, version, main: "./index.js" }),
+    JSON.stringify({
+      name: packageName,
+      version,
+      main: "./index.js",
+      dependencies: { [pq]: mocks.get(pq) },
+    }),
+  );
+  mkdirSync(join(source, "dist"));
+  writeFileSync(
+    join(source, "dist", "sdk-provider-integrity.json"),
+    JSON.stringify({ version: 1, entrypoint: pq, packages: providers }),
   );
   execFileSync("tar", ["-czf", archive, "package"], { cwd: scratch });
   const bytes = readFileSync(archive);
@@ -366,6 +410,39 @@ test("downstream verification checks every installed SDK copy against the approv
   cpSync(source, direct, { recursive: true });
   cpSync(source, alias, { recursive: true });
 
+  const putProvider = (path, name, version = mocks.get(name)) => {
+    mkdirSync(path, { recursive: true });
+    writeFileSync(
+      join(path, "package.json"),
+      JSON.stringify({ name, version }),
+    );
+    writeFileSync(join(path, "index.js"), contents);
+  };
+  putProvider(join(modules, pq), pq);
+  putProvider(join(modules, hashes), hashes);
+  const nested = join(wrapper, "node_modules", pq);
+  const nestedHashes = join(nested, "node_modules", hashes);
+  putProvider(nested, pq);
+  putProvider(nestedHashes, hashes);
+
+  const expectedProvider = (path, name) => {
+    const { version, integrity, filesSha384 } = providers[name];
+    return { path, name, version, integrity, filesSha384 };
+  };
+  const hoisted = [
+    expectedProvider("node_modules/" + hashes, hashes),
+    expectedProvider("node_modules/" + pq, pq),
+  ];
+  const nestedProviders = [
+    expectedProvider("node_modules/example-wrapper/node_modules/" + pq, pq),
+    expectedProvider(
+      "node_modules/example-wrapper/node_modules/" +
+        pq +
+        "/node_modules/" +
+        hashes,
+      hashes,
+    ),
+  ];
   const verify = () => verifyInstalledSdk(directory, policy, sha384, consumer);
   const receipt = verify();
   assert.equal(
@@ -373,11 +450,17 @@ test("downstream verification checks every installed SDK copy against the approv
     "sha512-" + createHash("sha512").update(bytes).digest("base64"),
   );
   assert.deepEqual(receipt.installations, [
-    { path: "node_modules/" + packageName, version, files: 2 },
+    {
+      path: "node_modules/" + packageName,
+      version,
+      files: 3,
+      providers: hoisted,
+    },
     {
       path: "node_modules/example-wrapper/node_modules/sdk-alias",
       version,
-      files: 2,
+      files: 3,
+      providers: nestedProviders,
     },
   ]);
   const cliReceipt = execFileSync(
@@ -412,6 +495,17 @@ test("downstream verification checks every installed SDK copy against the approv
       ),
     /unknown, revoked or ambiguous/,
   );
+
+  putProvider(nestedHashes, hashes, "2.3.0");
+  assert.throws(verify, /Installed SDK provider version differs.*hashes/);
+  putProvider(nestedHashes, hashes);
+  const unexpectedProviderFile = join(nestedHashes, "index.js");
+  writeFileSync(unexpectedProviderFile, "// Unapproved provider file\n");
+  assert.throws(verify, /Installed SDK provider files differ.*hashes/);
+  putProvider(nestedHashes, hashes);
+  rmSync(join(modules, hashes), { recursive: true });
+  assert.throws(verify, /Missing SDK cryptographic provider: @noble\/hashes/);
+  putProvider(join(modules, hashes), hashes);
 
   const wrapperManifest = join(wrapper, "package.json");
   const aliasManifest = join(alias, "package.json");
@@ -466,7 +560,8 @@ test("downstream verification checks every installed SDK copy against the approv
     {
       path: "apps/settlement/node_modules/" + packageName,
       version,
-      files: 2,
+      files: 3,
+      providers: hoisted,
     },
     ...receipt.installations,
   ]);

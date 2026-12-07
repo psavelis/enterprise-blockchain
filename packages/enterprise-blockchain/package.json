@@ -103,7 +103,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@noble/post-quantum": "^0.7.1",
+    "@noble/post-quantum": "0.7.1",
     "shamir-secret-sharing": "^0.0.4"
   },
   "peerDependencies": {

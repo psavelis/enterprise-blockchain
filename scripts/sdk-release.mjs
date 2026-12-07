@@ -21,7 +21,15 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import {
+  basename,
+  dirname,
+  isAbsolute,
+  join,
+  relative,
+  resolve,
+  sep,
+} from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { stripTypeScriptTypes } from "node:module";
@@ -33,7 +41,12 @@ const domain = "enterprise-blockchain:sdk-release/v2";
 const registry = "https://registry.npmjs.org";
 const registryPackage = registry + "/" + encodeURIComponent(packageName);
 const candidateTag = "release-candidate";
+const sdkWorkspace = "packages/enterprise-blockchain";
+const providerName = "@noble/post-quantum";
+const providerInventoryFile = "dist/sdk-provider-integrity.json";
 const sha384 = (bytes) => createHash("sha384").update(bytes).digest("hex");
+const sha512Integrity = (bytes) =>
+  "sha512-" + createHash("sha512").update(bytes).digest("base64");
 const run = (cmd, args, cwd = root, opts = {}) =>
   execFileSync(cmd, args, { cwd, stdio: "inherit", ...opts });
 const capture = (cmd, args) =>
@@ -65,6 +78,10 @@ export function pack(directory) {
   const buildRevision = revision();
   mkdirSync(directory);
   run("npm", ["run", "prepublishOnly", "-w", packageName]);
+  writeNew(
+    join(root, sdkWorkspace, providerInventoryFile),
+    JSON.stringify(collectProviderInventory(buildRevision)) + "\n",
+  );
   const [record] = JSON.parse(
     capture("npm", [
       "pack",
@@ -266,8 +283,7 @@ export async function verifyRegistry(directory, policy, stagedDigest) {
     manifest.sha384,
     "Registry tarball differs from the signed manifest",
   );
-  const integrity =
-    "sha512-" + createHash("sha512").update(bytes).digest("base64");
+  const integrity = sha512Integrity(bytes);
   assert.equal(
     metadata.dist.integrity,
     integrity,
@@ -366,6 +382,157 @@ function packageFiles(root, installed = false) {
   return files;
 }
 
+function providerPath(boundary, importer, name, exists) {
+  assert.match(name, /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/);
+  for (let directory = importer; ; directory = dirname(directory)) {
+    if (basename(directory) !== "node_modules") {
+      const candidate = join(directory, "node_modules", name);
+      if (exists(candidate)) return candidate;
+    }
+    if (directory === boundary)
+      throw new Error("Missing SDK cryptographic provider: " + name);
+  }
+}
+
+function filesSha384(files) {
+  return sha384(
+    JSON.stringify(
+      [...files.keys()]
+        .sort()
+        .map((file) => [file.split(sep).join("/"), files.get(file)]),
+    ),
+  );
+}
+
+function collectProviderInventory(buildRevision) {
+  const lock = JSON.parse(
+    fromCommit(buildRevision, "package-lock.json"),
+  ).packages;
+  const metadata = JSON.parse(
+    fromCommit(buildRevision, sdkWorkspace + "/package.json"),
+  );
+  const packages = {};
+  const scratch = mkdtempSync(join(tmpdir(), ".sdk-provider-archives-"));
+  function collect(importer, name) {
+    const path = providerPath(
+      ".",
+      importer,
+      name,
+      (candidate) => lock[candidate],
+    );
+    if (Object.hasOwn(packages, path)) return path;
+
+    const { version, integrity, resolved, dependencies } = lock[path];
+    assert.match(integrity, /^sha512-[A-Za-z0-9+/]+={0,2}$/);
+    assert.equal(new URL(resolved).origin, registry);
+    const target = mkdtempSync(join(scratch, "provider-"));
+    const [packed] = JSON.parse(
+      run(
+        "npm",
+        ["pack", "--offline", "--ignore-scripts", "--json", resolved],
+        target,
+        {
+          encoding: "utf8",
+          stdio: ["ignore", "pipe", "inherit"],
+        },
+      ),
+    );
+    assert.equal(packed.name, name);
+    assert.equal(packed.version, version);
+    assert.equal(packed.filename, basename(packed.filename));
+    const bytes = readFileSync(join(target, packed.filename));
+    assert.equal(
+      sha512Integrity(bytes),
+      integrity,
+      "Provider archive differs from source lock: " + name,
+    );
+    run("tar", ["-xzf", "-", "--no-same-owner", "-C", target], target, {
+      input: bytes,
+      stdio: ["pipe", "ignore", "inherit"],
+    });
+    const digest = filesSha384(packageFiles(join(target, "package")));
+    const record = {
+      name,
+      version,
+      integrity,
+      filesSha384: digest,
+      dependencies: [],
+    };
+    packages[path] = record;
+    record.dependencies = Object.keys(dependencies ?? {})
+      .sort()
+      .map((child) => collect(path, child));
+    return path;
+  }
+
+  try {
+    const entrypoint = collect(sdkWorkspace, providerName);
+    assert.equal(
+      metadata.dependencies[providerName],
+      packages[entrypoint].version,
+      "The SDK must declare the locked cryptographic provider version",
+    );
+    return { version: 1, entrypoint, packages };
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
+}
+
+function verifyProviders(cwd, sdk, inventory) {
+  assert.equal(inventory.version, 1, "Unsupported SDK provider inventory");
+  assert.equal(inventory.packages[inventory.entrypoint]?.name, providerName);
+  const verified = new Map();
+  function check(importer, id) {
+    const approved = inventory.packages[id];
+    assert.ok(approved, "Missing provider entry in signed SDK inventory");
+    const location = providerPath(cwd, importer, approved.name, (candidate) =>
+      lstatSync(candidate, { throwIfNoEntry: false }),
+    );
+    const path = relative(cwd, location).split(sep).join("/");
+    assert.equal(
+      realpathSync(location),
+      location,
+      "SDK provider must be a physical package copy: " + path,
+    );
+    const prior = verified.get(path);
+    if (prior) {
+      assert.equal(
+        prior.integrity,
+        approved.integrity,
+        "SDK provider has inconsistent approvals: " + path,
+      );
+      return;
+    }
+    const { name, version } = readJson(join(location, "package.json"));
+    assert.equal(
+      name,
+      approved.name,
+      "Installed SDK provider identity differs: " + path,
+    );
+    assert.equal(
+      version,
+      approved.version,
+      "Installed SDK provider version differs: " + path,
+    );
+    const digest = filesSha384(packageFiles(location, true));
+    assert.equal(
+      digest,
+      approved.filesSha384,
+      "Installed SDK provider files differ: " + path,
+    );
+    verified.set(path, {
+      path,
+      name,
+      version,
+      integrity: approved.integrity,
+      filesSha384: digest,
+    });
+    for (const child of approved.dependencies) check(location, child);
+  }
+  check(sdk, inventory.entrypoint);
+  return [...verified.values()].sort((a, b) => a.path.localeCompare(b.path));
+}
+
 function installedSdkCopies(consumer, manifest, bytes) {
   const cwd = realpathSync(consumer);
   const installations = [];
@@ -449,8 +616,29 @@ function installedSdkCopies(consumer, manifest, bytes) {
       input: bytes,
       stdio: ["pipe", "ignore", "inherit"],
     });
-    const expected = packageFiles(join(scratch, "package"));
-    for (const { actual, path } of installations) {
+    const source = join(scratch, "package");
+    const expected = packageFiles(source);
+    const metadata = readJson(join(source, "package.json"));
+    const usesProvider = Object.hasOwn(
+      metadata.dependencies ?? {},
+      providerName,
+    );
+    if (usesProvider)
+      assert.ok(
+        expected.has(providerInventoryFile),
+        "Signed SDK provider inventory required",
+      );
+    const inventory = usesProvider
+      ? readJson(join(source, providerInventoryFile))
+      : undefined;
+    if (inventory)
+      assert.equal(
+        inventory.packages[inventory.entrypoint]?.version,
+        metadata.dependencies[providerName],
+        "Signed provider inventory does not match the SDK dependency",
+      );
+    for (const installation of installations) {
+      const { actual, path } = installation;
       const observed = packageFiles(actual, true);
       assert.equal(
         observed.size,
@@ -463,9 +651,16 @@ function installedSdkCopies(consumer, manifest, bytes) {
           digest,
           "Installed SDK file differs: " + join(path, file),
         );
+      if (inventory)
+        installation.providers = verifyProviders(cwd, actual, inventory);
     }
     return installations
-      .map(({ path, version }) => ({ path, version, files: expected.size }))
+      .map(({ path, version, providers }) => ({
+        path,
+        version,
+        files: expected.size,
+        ...(providers && { providers }),
+      }))
       .sort((a, b) => a.path.localeCompare(b.path));
   } finally {
     rmSync(scratch, { recursive: true, force: true });
@@ -487,7 +682,7 @@ export function verifyInstalledSdk(directory, policy, stagedDigest, consumer) {
   );
   return {
     ...manifest,
-    integrity: "sha512-" + createHash("sha512").update(bytes).digest("base64"),
+    integrity: sha512Integrity(bytes),
     installations: installedSdkCopies(consumer, manifest, bytes),
   };
 }
