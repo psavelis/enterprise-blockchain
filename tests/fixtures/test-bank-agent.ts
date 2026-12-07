@@ -132,6 +132,7 @@ for (const [subject, purposes] of Object.entries(subjects)) {
         const output = isKem
           ? kem.decapsulate(input, key.secretKey, "ml-kem-1024")
           : dsa.sign(input, key.secretKey, "ml-dsa-87").signature;
+        if (kind === "empty-signature" && !isKem) output.fill(0);
         const signedRequest =
           kind === "revision"
             ? { ...request, keyRevision: request.keyRevision + 1 }

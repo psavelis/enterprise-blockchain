@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { lstatSync } from "node:fs";
 import { dirname, isAbsolute } from "node:path";
-import { ML_DSA_SIZES } from "./dsa.js";
+import { ML_DSA_SIZES, MlDsaSigner } from "./dsa.js";
 import { sealCnsaPayment } from "./cnsa-payment.js";
 import type { BankKeyDirectory, BankKeyPurpose } from "./bank-keys.js";
 import {
@@ -72,6 +72,8 @@ export class ManagedCustodyError extends Error {
     super(`Managed custody unavailable or invalid result (${code})`);
   }
 }
+
+const dsa = new MlDsaSigner();
 
 function trustedCustodySocket(socket: string, serviceUid?: number): boolean {
   try {
@@ -234,6 +236,11 @@ export class ManagedBankProvider implements StagingProvider {
       )
     )
       throw new ManagedCustodyError("CUSTODY_ATTESTATION");
+    if (
+      operation === "sign" &&
+      !dsa.verify(bytes, result, publicKey, "ml-dsa-87")
+    )
+      throw new ManagedCustodyError("CUSTODY_RESPONSE");
     return {
       result,
       receipt: {

@@ -498,7 +498,7 @@ Apache 2.0
 
 The `/mpc` export includes `BankKeyDirectory` and `SoftwareBankKeyProvider` for signed bank key records and process-local signing and decapsulation handles. Device custody requires verification on the target hardware.
 
-The published `/hsm` entry point exports the in-memory HSM simulator for the commercial profile. The repository’s optional classical PKCS#11 adapter also requires the commercial profile. The strict payment CLI uses the managed custody provider under `/mpc`, with an independently enrolled device attestation key. `ManagedCustodyError.code` supplies a local diagnostic when a managed operation fails. Use the [managed custody protocol](https://github.com/psavelis/enterprise-blockchain/blob/main/docs/security/staging-custody.md) for bridge setup, enrollment and diagnostic codes.
+The published `/hsm` entry point exports the in-memory HSM simulator for the commercial profile. The repository’s optional classical PKCS#11 adapter also requires the commercial profile. The strict payment CLI uses the managed custody provider under `/mpc`, with an independently enrolled device attestation key. The provider checks the receipt and verifies signing results with the current enrolled ML-DSA-87 key. `ManagedCustodyError.code` supplies a local diagnostic when a managed operation fails. Use the [managed custody protocol](https://github.com/psavelis/enterprise-blockchain/blob/main/docs/security/staging-custody.md) for bridge setup, enrollment and diagnostic codes.
 
 ## Ledger authorization
 

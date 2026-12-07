@@ -198,7 +198,7 @@ test("receiver handoff refuses an unadmitted or superseded writer", async () => 
   }
 });
 
-test("the SDK reports safe custody diagnostics and refuses unverifiable results before settlement", async () => {
+test("the SDK reports safe custody diagnostics and refuses unverifiable results before settlement", async (t) => {
   const directory = mkdtempSync(join(tmpdir(), "pay-attest-"));
   const fx = await testCustody(directory);
   try {
@@ -210,6 +210,7 @@ test("the SDK reports safe custody diagnostics and refuses unverifiable results 
       ["revision", "CUSTODY_ATTESTATION"],
       ["replay", "CUSTODY_ATTESTATION"],
       ["malformed", "CUSTODY_RESPONSE"],
+      ["empty-signature", "CUSTODY_RESPONSE"],
       ["rejected", "CUSTODY_AGENT"],
     ] as const) {
       await fx.fault("risk", fault);
@@ -257,16 +258,28 @@ test("the SDK reports safe custody diagnostics and refuses unverifiable results 
     const approvals = fx.officers.map((subject) =>
       signStagingApproval(fx.store, fx.provider(subject), fx.instruction),
     );
-    const envelope = createStagingEnvelope(fx.store, fx.provider("sender"), {
-      instruction: fx.instruction,
-      approvals,
-    });
+    const sender = fx.provider("sender");
+    const seal = () =>
+      createStagingEnvelope(fx.store, sender, {
+        instruction: fx.instruction,
+        approvals,
+      });
+    await fx.fault("sender", "empty-signature", "instruction-signing");
+    assert.throws(seal, custodyFailure("CUSTODY_RESPONSE"));
+    await fx.fault("sender");
+    const envelope = seal();
+
     const receiver = fx.provider("receiver");
     const receive = () =>
       receiveStagingEnvelope(fx.store, receiver, "sender", envelope);
     await fx.fault("receiver", "result");
     assert.throws(receive, custodyFailure("CUSTODY_ATTESTATION"));
     assert.equal(fx.store.balance("eur-clearing"), 0);
+    await fx.fault("receiver", "empty-signature", "settlement-receipt");
+    assert.throws(receive, custodyFailure("CUSTODY_RESPONSE"));
+    assert.equal(fx.store.balance("eur-clearing"), 0);
+    t.diagnostic("Custody signing results require the current enrolled key");
+
     await fx.fault("receiver");
     const original = receive();
     assert.equal(fx.store.balance("eur-clearing"), fx.instruction.cents);

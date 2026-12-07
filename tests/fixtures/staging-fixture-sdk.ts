@@ -49,6 +49,7 @@ export type FixtureCustodyFault =
   | "replay"
   | "rejected"
   | "malformed"
+  | "empty-signature"
   | "timeout";
 
 export function fixtureCustodyConfig(dir: string, subject: string) {
