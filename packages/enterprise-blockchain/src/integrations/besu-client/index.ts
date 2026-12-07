@@ -91,17 +91,24 @@ export class BesuProfileFactory implements IBesuProfileFactory {
   }
 }
 
+function requireBesuTransport(
+  profile?: BesuRpcProfile["paymentProfile"],
+): void {
+  requireLedgerTransport(
+    profile,
+    "Besu",
+    "ethers JsonRpcProvider and the Besu JSON-RPC TLS terminator",
+  );
+}
+
 export class BesuProviderFactory implements IBesuProviderFactory {
   createProvider(profile: BesuRpcProfile): JsonRpcProvider {
-    requireLedgerTransport(
-      profile.paymentProfile,
-      "Besu",
-      "ethers JsonRpcProvider and the Besu JSON-RPC TLS terminator",
-    );
+    requireBesuTransport(profile.paymentProfile);
     return new JsonRpcProvider(profile.rpcUrl, profile.chainId);
   }
 
   createSigner(profile: BesuRpcProfile): Wallet {
+    requireBesuTransport(profile.paymentProfile);
     if (!profile.walletPrivateKey) {
       throw new Error("walletPrivateKey is required to create a Besu signer");
     }
@@ -113,11 +120,7 @@ export class BesuProviderFactory implements IBesuProviderFactory {
   }
 
   createContract(profile: BesuRpcProfile, runner?: ContractRunner): Contract {
-    requireLedgerTransport(
-      profile.paymentProfile,
-      "Besu",
-      "ethers JsonRpcProvider and the Besu JSON-RPC TLS terminator",
-    );
+    requireBesuTransport(profile.paymentProfile);
     const resolvedRunner = runner ?? this.createProvider(profile);
     return new Contract(
       profile.contractAddress,
@@ -146,6 +149,7 @@ export class BesuGasEstimator implements IBesuGasEstimator {
         );
         return gasLimitOverride;
       }
+      requireBesuTransport(profile.paymentProfile);
       try {
         const gasEstimate = await this.providerFactory
           .createProvider(profile)
@@ -232,11 +236,7 @@ export class BesuTransactionSender implements IBesuTransactionSender {
     signer: NonceManager,
     tx: TransactionRequest,
   ): Promise<string> {
-    requireLedgerTransport(
-      undefined,
-      "Besu",
-      "ethers JsonRpcProvider and the Besu JSON-RPC TLS terminator",
-    );
+    requireBesuTransport();
     return withSpan(tracer, "besu.sendTransaction", async (span) => {
       span.setAttribute(TelemetryAttributes.BLOCKCHAIN_PLATFORM, "besu");
       if (tx.to && typeof tx.to === "string") {
@@ -282,6 +282,7 @@ export class BesuHealthChecker implements IBesuHealthChecker {
 
       const start = Date.now();
       try {
+        requireBesuTransport(profile.paymentProfile);
         const provider = this.providerFactory.createProvider(profile);
         const [blockNumber, network] = await Promise.all([
           provider.getBlockNumber(),
@@ -378,6 +379,7 @@ export class BesuEthersClientSketch
       return gasLimitOverride;
     }
 
+    requireBesuTransport(profile.paymentProfile);
     return this.circuitBreaker.execute(() =>
       withRetry(
         async () => {

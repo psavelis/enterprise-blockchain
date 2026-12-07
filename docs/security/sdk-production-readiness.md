@@ -23,13 +23,15 @@ Versions below refer to the baseline source lock or recorded staging build. For 
 
 Set `PAYMENT_PROFILE=cnsa-2.0` in the strict service environment before loading the SDK. The SDK refuses the legacy STARK context, Stone verifier, rail dispatcher and bundled rail simulations in that process. Keep each rail disabled for strict production settlement until its operator confirms its status and supplies evidence or an authorized exception. Record exact transport, native authorization and signing, proof verification where used, finality criteria and reconciliation for each enabled rail and correspondent hop. Ordinary deployment monitoring should identify any use of a legacy endpoint or profile and route that event to the accountable operator. Keep simulations isolated from payment credentials, production destinations and real funds.
 
+The installed SDK refusal checks cover Fabric credentials and gateways, Besu submission and RPC preparation, Corda flow invocation, the three built-in settlement simulators and the commercial TLS listener.
+
 | Rail           | Repository boundary                                 | Evidence needed if enabled                                                                                                          |
 | -------------- | --------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| Fabric         | Strict adapter refuses connection.                  | SDK transport, gateway, peer/orderer and MSP signatures, commit status and reconciliation.                                          |
-| Besu           | Strict adapter refuses connection.                  | Besu RPC and node transport, validator peers, transaction and contract authority, proof where enabled, finality and reconciliation. |
-| Corda          | Strict adapter refuses connection.                  | REST, membership, P2P and workers, node and notary identities, authorization, finality and reconciliation.                          |
-| Bitcoin        | PSBT adapter simulates settlement.                  | Accepted native spending policy, device and broadcast path, approvals, confirmation/reorg criteria and reconciliation.              |
-| Solana         | Adapter simulates settlement.                       | RPC custody and Ed25519 native transaction authority, finalized receipt and reconciliation.                                         |
+| Fabric         | Strict SDK refuses unapproved connector I/O.        | SDK transport, gateway, peer/orderer and MSP signatures, commit status and reconciliation.                                          |
+| Besu           | Strict SDK refuses unapproved connector I/O.        | Besu RPC and node transport, validator peers, transaction and contract authority, proof where enabled, finality and reconciliation. |
+| Corda          | Strict SDK refuses unapproved connector I/O.        | REST, membership, P2P and workers, node and notary identities, authorization, finality and reconciliation.                          |
+| Bitcoin        | PSBT simulation is disabled in strict mode.         | Accepted native spending policy, device and broadcast path, approvals, confirmation/reorg criteria and reconciliation.              |
+| Solana         | Simulation is disabled in strict mode.              | RPC custody and Ed25519 native transaction authority, finalized receipt and reconciliation.                                         |
 | Fiat and Swift | Adapter simulates posting and ISO 20022 formatting. | Each correspondent's negotiated transport, payment authorization and status messages, finality and reconciliation.                  |
 
 No deployment exceptions have been issued. The table assigns evidence owners by role pending sponsor confirmation. If a control cannot be met, the authorizing official records the deployment and rail, requirement, precise scope, compensating isolation and monitoring, accountable person, decision reference, effective date and expiry. An expired or unapproved exception keeps the affected capability disabled.

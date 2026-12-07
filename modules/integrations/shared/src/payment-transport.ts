@@ -1,3 +1,4 @@
+import { requireCommercialPaymentProcess } from "../../../shared/src/payment-process-profile.js";
 import type { X509Certificate } from "node:crypto";
 import { createServer, type TLSSocket } from "node:tls";
 
@@ -18,6 +19,7 @@ export function createPaymentTransportServer(
   identity: PaymentTransportIdentity,
   accept: (peer: TLSSocket, certificate: X509Certificate) => void,
 ) {
+  requireCommercialPaymentProcess("Commercial TLS payment listener");
   if (!identity.peerDnsName || identity.peerDnsName.includes("*")) {
     throw new Error("An exact enrolled peer DNS name is required");
   }
@@ -33,6 +35,12 @@ export function createPaymentTransportServer(
       ecdhCurve: PAYMENT_TLS_GROUP,
     },
     (peer) => {
+      try {
+        requireCommercialPaymentProcess("Commercial TLS payment listener");
+      } catch {
+        peer.destroy();
+        return;
+      }
       const cert = peer.getPeerX509Certificate();
       if (
         !peer.authorized ||
