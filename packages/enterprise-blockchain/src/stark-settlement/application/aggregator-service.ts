@@ -11,6 +11,7 @@
  * @see domain/ports.ts for StarkProofGeneratorPort interface
  */
 
+import { requireCommercialPaymentProcess } from "../../shared/payment-process-profile.js";
 import type {
   BaseProof,
   Tier1Proof,
@@ -92,6 +93,7 @@ export class AggregatorService {
    * @returns Aggregation result with statistics
    */
   async processAggregation(): Promise<AggregationResult> {
+    requireCommercialPaymentProcess("Legacy STARK proof aggregation");
     let baseProofsProcessed = 0;
     let tier1ProofsGenerated = 0;
 
@@ -147,6 +149,7 @@ export class AggregatorService {
    * Aggregate base proofs into a Tier-1 proof.
    */
   async aggregateTier1(baseProofs: readonly BaseProof[]): Promise<Tier1Proof> {
+    requireCommercialPaymentProcess("Legacy STARK proof aggregation");
     if (baseProofs.length !== this.config.tier1BatchSize) {
       throw new Error(
         `Tier-1 aggregation requires exactly ${this.config.tier1BatchSize} base proofs, got ${baseProofs.length}`,
@@ -190,6 +193,7 @@ export class AggregatorService {
   async aggregateTier2(
     tier1Proofs: readonly Tier1Proof[],
   ): Promise<Tier2BlockProof> {
+    requireCommercialPaymentProcess("Legacy STARK proof aggregation");
     if (tier1Proofs.length !== this.config.tier2BatchSize) {
       throw new Error(
         `Tier-2 aggregation requires exactly ${this.config.tier2BatchSize} Tier-1 proofs, got ${tier1Proofs.length}`,
@@ -253,6 +257,7 @@ export class AggregatorService {
     blockProof: Tier2BlockProof,
     netTransfersByAsset: Map<AssetType, NetTransfer[]>,
   ): Promise<OutboxEntry[]> {
+    requireCommercialPaymentProcess("Legacy STARK outbox creation");
     const entries: OutboxEntry[] = [];
     const now = this.ctx.clock.now();
 
@@ -339,6 +344,7 @@ export class AggregatorService {
    * Verify a block proof.
    */
   async verifyBlockProof(blockProof: Tier2BlockProof): Promise<boolean> {
+    requireCommercialPaymentProcess("Legacy STARK proof verification");
     return this.ctx.starkProver.verifyBlockProof(blockProof);
   }
 

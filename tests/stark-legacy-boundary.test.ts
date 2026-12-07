@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type {
   OutboxEntry,
+  SubmitTransactionOptions,
   Tier2BlockProof,
 } from "../modules/stark-settlement/src/index.js";
 
@@ -10,6 +11,8 @@ const {
   createDefaultContext,
   createProductionContext,
   createTestContext,
+  LedgerService,
+  AggregatorService,
   SettlementService,
   StoneProofAdapter,
   BitcoinTestnetAdapter,
@@ -28,6 +31,8 @@ const {
 test("strict SDK rejects legacy proof dispatch and all built-in rail simulators before effects", async (t) => {
   const original = process.env.PAYMENT_PROFILE;
   const commercial = createTestContext();
+  const ledger = new LedgerService(commercial);
+  const aggregator = new AggregatorService(commercial);
   const settlement = new SettlementService(commercial);
   const verifier = new StoneProofAdapter(commercial.clock);
   const markProcessing = t.mock.method(
@@ -35,6 +40,21 @@ test("strict SDK rejects legacy proof dispatch and all built-in rail simulators 
     "markProcessing",
   );
   const verifyBlock = t.mock.method(commercial.starkProver, "verifyBlockProof");
+  const accountWrite = t.mock.method(commercial.ledgerStore, "createAccount");
+  const posting = t.mock.method(commercial.ledgerStore, "commitPosting");
+  const baseProofs = t.mock.method(
+    commercial.ledgerStore,
+    "getUnaggregatedBaseProofs",
+  );
+  const prove = t.mock.method(commercial.starkProver, "generateBaseProof");
+  const tier1 = t.mock.method(commercial.starkProver, "aggregateTier1");
+  const tier2 = t.mock.method(commercial.starkProver, "aggregateTier2");
+  const append = t.mock.method(commercial.outboxStore, "appendEntry");
+  const account = {
+    assetType: "SOL" as const,
+    externalAddress: "synthetic-mirror-account",
+    spendingPublicKey: commercial.dilithium.generateKeyPair().publicKey,
+  };
   const entry = {} as OutboxEntry;
   const block = {} as Tier2BlockProof;
   const strictRefusal = /unavailable in the strict payment profile/;
@@ -42,6 +62,36 @@ test("strict SDK rejects legacy proof dispatch and all built-in rail simulators 
   try {
     assert.throws(() => createDefaultContext(), strictRefusal);
     assert.throws(() => createProductionContext(), strictRefusal);
+    await assert.rejects(ledger.createAccount(account), strictRefusal);
+    await assert.rejects(
+      ledger.submitTransaction({} as SubmitTransactionOptions),
+      strictRefusal,
+    );
+    await assert.rejects(aggregator.processAggregation(), strictRefusal);
+    await assert.rejects(aggregator.processToBlockProof(), strictRefusal);
+    await assert.rejects(aggregator.aggregateTier1([]), strictRefusal);
+    await assert.rejects(aggregator.aggregateTier2([]), strictRefusal);
+    await assert.rejects(
+      aggregator.createOutboxEntries(block, new Map()),
+      strictRefusal,
+    );
+    await assert.rejects(aggregator.verifyBlockProof(block), strictRefusal);
+    for (const operation of [
+      accountWrite,
+      posting,
+      baseProofs,
+      prove,
+      tier1,
+      tier2,
+      append,
+      verifyBlock,
+    ]) {
+      assert.equal(operation.mock.callCount(), 0);
+    }
+    assert.equal(await ledger.getAccount("historical-reconciliation"), null);
+    t.diagnostic(
+      "Direct legacy ledger and proof operations refused before effects",
+    );
     await assert.rejects(verifier.connect(), strictRefusal);
     await assert.rejects(settlement.settleEntry(entry, block), strictRefusal);
     await assert.rejects(settlement.settleAllRails(block), strictRefusal);
@@ -80,6 +130,8 @@ test("strict SDK rejects legacy proof dispatch and all built-in rail simulators 
     );
     process.env.PAYMENT_PROFILE = "commercial";
     assert.ok(createDefaultContext());
+    assert.equal((await ledger.createAccount(account)).balance, 0n);
+    assert.equal((await aggregator.processAggregation()).blockGenerated, false);
     assert.deepEqual((await settlement.settleAllRails(block)).results, []);
   } finally {
     if (original === undefined) delete process.env.PAYMENT_PROFILE;

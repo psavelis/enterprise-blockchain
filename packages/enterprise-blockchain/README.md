@@ -502,4 +502,6 @@ The published `/hsm` entry point exports the in-memory HSM simulator for the com
 
 ## Ledger authorization
 
+The strict payment profile refuses legacy STARK account enrollment, transaction posting, proof dispatch and settlement outbox creation, including calls through directly constructed SDK services. Use ledger queries for read-only reconciliation.
+
 Enroll `spendingPublicKey` when creating a mirror account and sign the final `TransactionPayload` on the owner side. Pass `{payload,signature}` to `ledger.submitTransaction`. Custom persistence adapters must atomically commit authorization, both balances and the proof. See the [account-authorization example](https://github.com/psavelis/enterprise-blockchain/tree/main/examples/stark-cross-border-settlement).

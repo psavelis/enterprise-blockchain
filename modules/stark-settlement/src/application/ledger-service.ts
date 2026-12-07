@@ -13,6 +13,7 @@
  */
 
 import { createHash } from "node:crypto";
+import { requireCommercialPaymentProcess } from "../../../shared/src/payment-process-profile.js";
 
 import type {
   AssetType,
@@ -82,6 +83,7 @@ export class LedgerService {
    * Create a new mirror account.
    */
   async createAccount(options: CreateAccountOptions): Promise<MirrorAccount> {
+    requireCommercialPaymentProcess("Legacy STARK account enrollment");
     const now = this.ctx.clock.now();
     const id = this.ctx.clock.uuid();
 
@@ -164,6 +166,7 @@ export class LedgerService {
   async submitTransaction(
     options: SubmitTransactionOptions,
   ): Promise<SubmitTransactionResult> {
+    requireCommercialPaymentProcess("Legacy STARK ledger posting");
     // Snapshot data before awaiting storage or proof generation.
     const payload = structuredClone(options.payload);
     const signature = Uint8Array.from(options.signature);
