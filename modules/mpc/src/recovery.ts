@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { combine, split } from "shamir-secret-sharing";
+import { requireCommercialPaymentProcess } from "../../shared/src/payment-process-profile.js";
 import { MlDsaSigner } from "./dsa.js";
 
 const signer = new MlDsaSigner();
@@ -58,6 +59,7 @@ export async function createSigningCeremony(
   threshold: number,
   certify: (message: Uint8Array) => Uint8Array,
 ): Promise<{ record: CeremonyRecord; shares: CustodianShare[] }> {
+  requireCommercialPaymentProcess("Software signing ceremony");
   const roster = [...custodians];
   if (
     roster.some((id) => !id.trim()) ||
@@ -105,6 +107,7 @@ export async function certifyDocument(
   shares: readonly CustodianShare[],
   document: Uint8Array,
 ): Promise<Uint8Array> {
+  requireCommercialPaymentProcess("Software document key recovery");
   if (!authentic(record, trust)) throw new Error("Untrusted ceremony");
   if (
     shares.length < record.threshold ||

@@ -26,6 +26,11 @@ const {
 } = packed
   ? ((await import(p2mrName)) as typeof import("../modules/p2mr/src/index.js"))
   : await import("../modules/p2mr/src/index.js");
+const mpcName = "@psavelis/enterprise-blockchain/mpc";
+const { MlDsaSigner, createSigningCeremony, certifyDocument, verifyDocument } =
+  packed
+    ? ((await import(mpcName)) as typeof import("../modules/mpc/src/index.js"))
+    : await import("../modules/mpc/src/index.js");
 const strictRefusal = /unavailable in the strict payment profile/;
 const original = process.env.PAYMENT_PROFILE;
 
@@ -192,6 +197,51 @@ test("the strict SDK refuses legacy P2MR spending and device challenges", async 
     process.env.PAYMENT_PROFILE = "commercial";
     assert.equal(interpretScript(options).valid, true);
     assert.equal(interpretScript(options).valid, false);
+  } finally {
+    restoreProfile();
+  }
+});
+
+test("the strict SDK refuses software document key creation and recovery signing", async (t) => {
+  process.env.PAYMENT_PROFILE = "commercial";
+  try {
+    const signer = new MlDsaSigner();
+    const authority = signer.generateKeyPair("ml-dsa-65");
+    const certify = t.mock.fn(
+      (message: Uint8Array) =>
+        signer.sign(message, authority.secretKey, "ml-dsa-65").signature,
+    );
+    const roster = ["officer-one", "officer-two", "officer-three"];
+    const { record, shares } = await createSigningCeremony(roster, 2, certify);
+    const trust = {
+      ceremonyId: record.id,
+      authorityPublicKey: authority.publicKey,
+    };
+    const document = Buffer.from("Synthetic recovery record");
+    const approved = shares.slice(0, 2);
+    const signature = await certifyDocument(record, trust, approved, document);
+
+    process.env.PAYMENT_PROFILE = "cnsa-2.0";
+    await assert.rejects(
+      createSigningCeremony(roster, 2, certify),
+      strictRefusal,
+    );
+    assert.equal(certify.mock.callCount(), 1);
+    await assert.rejects(
+      certifyDocument(record, trust, approved, document),
+      strictRefusal,
+    );
+    assert.ok(verifyDocument(record, trust, document, signature));
+
+    process.env.PAYMENT_PROFILE = "invalid-profile";
+    await assert.rejects(
+      certifyDocument(record, trust, approved, document),
+      /Unknown configured payment profile/,
+    );
+
+    process.env.PAYMENT_PROFILE = "commercial";
+    const restored = await certifyDocument(record, trust, approved, document);
+    assert.ok(verifyDocument(record, trust, document, restored));
   } finally {
     restoreProfile();
   }
