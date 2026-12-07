@@ -30,6 +30,8 @@ GITHUB_REPOSITORY=psavelis/enterprise-blockchain GITHUB_REF=refs/heads/main \
   GITHUB_SHA="$(git rev-parse HEAD)" node scripts/sdk-release-approvals.mjs
 ```
 
+Protected staging uses the same digest-pinned Linux image as pull-request staging acceptance. Both workflows record the checked-out commit, Node build, OpenSSL verifier and provider list, curl, npm and kernel from that image. The protected job retains this record and the verified SDK installation receipt in `sdk-protected-staging-evidence`.
+
 ## Prepare and sign the exact candidate
 
 1. Dispatch **Publish Library** on the approved upstream default branch. Leave **Dry run** enabled and both signing inputs empty. Download `sdk-signing-request` from the successful run, and record the run ID, commit, archive SHA-384 and enrolled fingerprint.

@@ -239,3 +239,54 @@ test("every GitHub release approval check has the required read-only API scope",
     );
   }
 });
+
+test("protected SDK staging uses the same pinned crypto runtime as rehearsal", () => {
+  const release = parse(
+    readFileSync(
+      new URL("../../.github/workflows/publish-library.yml", import.meta.url),
+      "utf8",
+    ),
+  ).jobs.stage;
+  const rehearsal = parse(
+    readFileSync(
+      new URL("../../.github/workflows/staging-payment.yml", import.meta.url),
+      "utf8",
+    ),
+  ).jobs.payment;
+
+  assert.match(rehearsal.container, /^node:[^@\s]+@sha256:[a-f0-9]{64}$/);
+  assert.equal(release.container, rehearsal.container);
+  assert.equal(release["runs-on"], rehearsal["runs-on"]);
+  for (const job of [release, rehearsal]) {
+    assert.ok(
+      job.steps.some((step) =>
+        step.run?.includes("bash scripts/record-sdk-staging-runtime.sh"),
+      ),
+    );
+    assert.ok(
+      job.steps.some((step) =>
+        step.run?.includes("npm ci --include=dev --ignore-scripts"),
+      ),
+    );
+  }
+
+  assert.ok(
+    release.steps.every(
+      (step) =>
+        !step.uses?.startsWith("actions/setup-node@") &&
+        !step.run?.includes("apt-get"),
+    ),
+  );
+  assert.ok(
+    release.steps.some((step) =>
+      step.run?.includes("node scripts/sdk-release.mjs verify-installed"),
+    ),
+  );
+  assert.ok(
+    release.steps.some(
+      (step) =>
+        step.uses?.startsWith("actions/upload-artifact@") &&
+        step.with?.name === "sdk-protected-staging-evidence",
+    ),
+  );
+});

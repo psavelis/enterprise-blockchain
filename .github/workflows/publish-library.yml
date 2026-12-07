@@ -171,8 +171,11 @@ jobs:
   stage:
     if: inputs.release_signature != ''
     needs: sign
-    runs-on: ubuntu-latest
-    container: debian:trixie-slim
+    runs-on: ubuntu-24.04
+    container: node:24.18.0-trixie@sha256:eb2c73a27cf714b4b6b030f88ab72e62192c38b7d313ea3456695b8ae03c5f3c
+    defaults:
+      run:
+        shell: bash
     environment: sdk-staging
     permissions:
       contents: read
@@ -180,17 +183,9 @@ jobs:
     outputs:
       sha384: ${{ steps.install.outputs.sha384 }}
     steps:
-      - name: Install the staging TLS provider and runner tools
-        run: |
-          apt-get update
-          apt-get install -y --no-install-recommends ca-certificates curl git openssl xz-utils
-          openssl version -a
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v6
-        with:
-          node-version: "24.18.0"
       - uses: actions/download-artifact@v4
         with:
           name: sdk-signed
@@ -198,7 +193,11 @@ jobs:
       - name: Install the locked test harness in the source checkout
         run: |
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
-          npm ci --ignore-scripts
+          npm ci --include=dev --ignore-scripts
+      - name: Record the verification environment
+        run: |
+          mkdir -p "$RUNNER_TEMP/sdk-stage-evidence"
+          bash scripts/record-sdk-staging-runtime.sh > "$RUNNER_TEMP/sdk-stage-evidence/runtime.txt"
       - name: Recheck current SDK release source
         env:
           GH_TOKEN: ${{ github.token }}
@@ -213,7 +212,14 @@ jobs:
         env:
           SDK_RELEASE_POLICY: ${{ vars.SDK_RELEASE_POLICY }}
           SDK_STAGED_SHA384: ${{ steps.install.outputs.sha384 }}
-        run: node scripts/sdk-release.mjs install "$RUNNER_TEMP/sdk" "$RUNNER_TEMP/verified-staging"
+        run: |
+          node scripts/sdk-release.mjs install "$RUNNER_TEMP/sdk" "$RUNNER_TEMP/verified-staging"
+          node scripts/sdk-release.mjs verify-installed "$RUNNER_TEMP/sdk" "$RUNNER_TEMP/verified-staging" > "$RUNNER_TEMP/sdk-stage-evidence/verified-installation.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sdk-protected-staging-evidence
+          path: ${{ runner.temp }}/sdk-stage-evidence/
+          if-no-files-found: error
 
   publish-candidate:
     needs: stage
