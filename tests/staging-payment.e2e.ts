@@ -3,7 +3,12 @@ import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
-import { createHash, X509Certificate } from "node:crypto";
+import {
+  createHash,
+  createSecretKey,
+  randomBytes,
+  X509Certificate,
+} from "node:crypto";
 import {
   copyFileSync,
   mkdirSync,
@@ -19,6 +24,9 @@ import type { Server } from "node:tls";
 import type { AddressInfo } from "node:net";
 import { testCustody } from "./fixtures/staging-custody-fixture.js";
 import {
+  archiveCnsaPayment,
+  readCnsaPaymentArchive,
+  rekeyCnsaPaymentArchive,
   createStagingEnvelope,
   ManagedBankProvider,
   receiveStagingEnvelope,
@@ -324,6 +332,196 @@ test("the SDK authenticates the receiving bank's settlement receipt and preserve
   } finally {
     fx.close();
     rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("archived CNSA payment evidence survives live key rotation and enforces an independently approved retention deadline", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "pay-archive-"));
+  const fx = await testCustody(dir);
+  try {
+    const { instruction } = fx;
+    const sender = fx.provider("sender");
+    const receiver = fx.provider("receiver");
+    const expected = {
+      sender: instruction.sender,
+      recipient: instruction.recipient,
+      reference: instruction.nonce,
+    };
+    const request = {
+      instruction,
+      approvals: fx.officers.map((subject) =>
+        signStagingApproval(fx.store, fx.provider(subject), instruction),
+      ),
+    };
+    const envelope = createStagingEnvelope(fx.store, sender, request);
+    const wire = Buffer.from(JSON.stringify(envelope));
+    const former = {
+      id: "archive-eur-v1",
+      key: createSecretKey(randomBytes(32)),
+    };
+    const current = {
+      id: "archive-eur-v2",
+      key: createSecretKey(randomBytes(32)),
+    };
+    const retainUntil = Date.now() + 60000;
+    const sealed = archiveCnsaPayment(
+      fx.store.directory(),
+      receiver,
+      expected,
+      wire,
+      former,
+      retainUntil,
+    );
+
+    assert.equal(fx.store.balance(instruction.beneficiary), 0);
+    const receipt = receiveStagingEnvelope(
+      fx.store,
+      receiver,
+      instruction.sender,
+      envelope,
+    );
+    const backup = join(dir, "approved-envelope.backup");
+    writeFileSync(backup, sealed.archive, { mode: 0o600 });
+    const retained = readFileSync(backup);
+    assert.equal(retained.includes(wire), false);
+    assert.equal(
+      retained.includes(Buffer.from(JSON.stringify(request))),
+      false,
+    );
+
+    fx.enroll(fx.key("receiver", 0, "envelope-decryption"), 2, true);
+    fx.enroll(fx.key("receiver", 1, "envelope-decryption"), 3);
+    assert.throws(
+      () =>
+        receiveStagingEnvelope(
+          fx.store,
+          receiver,
+          instruction.sender,
+          envelope,
+        ),
+      /Key unavailable for subject and purpose/,
+    );
+    assert.throws(
+      () =>
+        archiveCnsaPayment(
+          fx.store.directory(),
+          receiver,
+          expected,
+          wire,
+          current,
+          retainUntil,
+        ),
+      /Key unavailable for subject and purpose/,
+    );
+
+    const recovered = readCnsaPaymentArchive(retained, former, sealed.approval);
+    assert.deepEqual(recovered.envelope, wire);
+    assert.deepEqual(JSON.parse(recovered.instruction.toString()), request);
+    assert.throws(
+      () => readCnsaPaymentArchive(retained, current, sealed.approval),
+      /key does not match the approval/,
+    );
+    assert.throws(
+      () =>
+        readCnsaPaymentArchive(
+          retained,
+          { id: former.id, key: current.key },
+          sealed.approval,
+        ),
+      /archive authentication failed/,
+    );
+    assert.throws(
+      () =>
+        readCnsaPaymentArchive(retained, former, {
+          ...sealed.approval,
+          retainUntil: retainUntil + 1,
+        }),
+      /archive authentication failed/,
+    );
+    assert.throws(
+      () =>
+        readCnsaPaymentArchive(retained, former, {
+          ...sealed.approval,
+          sha384: "0".repeat(96),
+        }),
+      /digest differs from the approval/,
+    );
+
+    const retry = createStagingEnvelope(fx.store, sender, request);
+    const retryWire = Buffer.from(JSON.stringify(retry));
+    assert.equal(
+      receiveStagingEnvelope(fx.store, receiver, instruction.sender, retry)
+        .receipt,
+      receipt.receipt,
+    );
+    const renewed = archiveCnsaPayment(
+      fx.store.directory(),
+      receiver,
+      expected,
+      retryWire,
+      current,
+      retainUntil + 1000,
+    );
+    assert.deepEqual(
+      readCnsaPaymentArchive(renewed.archive, current, renewed.approval)
+        .envelope,
+      retryWire,
+    );
+    assert.equal(fx.store.balance(instruction.beneficiary), instruction.cents);
+    assert.throws(
+      () =>
+        rekeyCnsaPaymentArchive(retained, former, sealed.approval, {
+          id: current.id,
+          key: former.key,
+        }),
+      /different secret key/,
+    );
+    const rekeyed = rekeyCnsaPaymentArchive(
+      retained,
+      former,
+      sealed.approval,
+      current,
+    );
+    assert.notDeepEqual(rekeyed.archive, retained);
+    assert.equal(rekeyed.approval.retainUntil, retainUntil);
+    assert.equal(rekeyed.approval.keyId, current.id);
+    assert.deepEqual(
+      readCnsaPaymentArchive(rekeyed.archive, current, rekeyed.approval),
+      recovered,
+    );
+    assert.throws(
+      () => readCnsaPaymentArchive(rekeyed.archive, current, sealed.approval),
+      /key does not match the approval/,
+    );
+    t.mock.method(Date, "now", () => retainUntil);
+    assert.throws(
+      () => readCnsaPaymentArchive(retained, former, sealed.approval),
+      /retention deadline has expired/,
+    );
+    assert.throws(
+      () => readCnsaPaymentArchive(rekeyed.archive, current, rekeyed.approval),
+      /retention deadline has expired/,
+    );
+    assert.throws(
+      () =>
+        archiveCnsaPayment(
+          fx.store.directory(),
+          receiver,
+          expected,
+          retryWire,
+          current,
+          retainUntil,
+        ),
+      /retention deadline has expired/,
+    );
+    assert.deepEqual(
+      readCnsaPaymentArchive(renewed.archive, current, renewed.approval)
+        .envelope,
+      retryWire,
+    );
+  } finally {
+    fx.close();
+    rmSync(dir, { recursive: true, force: true });
   }
 });
 
