@@ -42,6 +42,11 @@ interface StagingConfig {
   subject: string;
   custodySocket: string;
   custodyServiceUid?: number;
+  custodyAttestation?: {
+    deviceId: string;
+    firmware: string;
+    publicKeyFile: string;
+  };
   expectedSender: string;
 }
 function read<T>(file: string): T {
@@ -142,10 +147,23 @@ export async function runStagingPayment(args: string[]) {
       store.openAccount(doc.account, doc.signature);
       return;
     }
+    const trust = config.custodyAttestation;
+    if (
+      typeof trust?.publicKeyFile !== "string" ||
+      !isAbsolute(trust.publicKeyFile)
+    )
+      throw new Error(
+        "An absolute custody attestation public key file is required",
+      );
     const provider = new ManagedBankProvider(
       config.subject,
       config.custodySocket,
       () => store.directory(),
+      {
+        deviceId: trust.deviceId,
+        firmware: trust.firmware,
+        publicKey: readFileSync(trust.publicKeyFile),
+      },
       config.custodyServiceUid,
     );
     if (role === "approve") {

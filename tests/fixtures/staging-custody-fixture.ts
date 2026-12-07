@@ -6,6 +6,9 @@ import { fileURLToPath } from "node:url";
 import {
   MlDsaSigner,
   encodeBankKeyRecord,
+  fixtureCustodyConfig,
+  fixtureCustodyTrust,
+  type FixtureCustodyFault,
   ManagedBankProvider,
   StagingStore,
   encodeStagingPolicy,
@@ -87,8 +90,11 @@ export async function testCustody(dir: string) {
   open({ id: "eur-clearing", owner: "receiver", cents: 0 });
   open({ id: "other-clearing", owner: "receiver", cents: 0 });
   const provider = (subject: string) =>
-    new ManagedBankProvider(subject, join(dir, subject + ".sock"), () =>
-      store.directory(),
+    new ManagedBankProvider(
+      subject,
+      join(dir, subject + ".sock"),
+      () => store.directory(),
+      fixtureCustodyTrust(dir, subject),
     );
   const instruction: StagingInstruction = {
     sender: "sender",
@@ -107,6 +113,15 @@ export async function testCustody(dir: string) {
     officers,
     key,
     provider,
+    custodyConfig: (subject: string) => fixtureCustodyConfig(dir, subject),
+    custodyTrust: (subject: string) => fixtureCustodyTrust(dir, subject),
+    async fault(subject: string, kind?: FixtureCustodyFault) {
+      const ack = once(bridge, "message");
+      bridge.send({ subject, kind });
+      const [status] = (await ack) as [unknown];
+      if (status !== "configured")
+        throw new Error("Custody test fault was not configured");
+    },
     instruction,
     enroll,
     rotate,

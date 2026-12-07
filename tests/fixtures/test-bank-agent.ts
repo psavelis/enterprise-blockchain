@@ -1,10 +1,15 @@
 /** Acceptance fixture. All long-lived private keys stay in this test process. */
 import { createServer } from "node:http";
 import { join } from "node:path";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
+import { writeFileSync } from "node:fs";
 import {
   MlDsaSigner,
   KyberKem,
+  encodeManagedCustodyReceipt,
+  fixtureCustodyConfig,
+  type FixtureCustodyFault,
+  type ManagedCustodyRequest,
   type BankKey,
   type BankKeyPurpose,
 } from "./staging-fixture-sdk.js";
@@ -22,9 +27,33 @@ const subjects: Record<string, BankKeyPurpose> = {
   audit: "officer-approval",
   replacement: "officer-approval",
 };
+let selectedFault: { subject: string; kind?: FixtureCustodyFault } | undefined;
+process.on(
+  "message",
+  (message: { subject: string; kind?: FixtureCustodyFault }) => {
+    selectedFault = message;
+    process.send?.("configured");
+  },
+);
 for (const [subject, purpose] of Object.entries(subjects)) {
   const isKem = purpose === "envelope-decryption";
-  const local = new Map<string, Uint8Array>();
+  const local = new Map<
+    string,
+    { secretKey: Uint8Array; publicKeySha384: string }
+  >();
+  const { deviceId, firmware, publicKeyFile } = fixtureCustodyConfig(
+    directory,
+    subject,
+  );
+  const identity = { deviceId, firmware };
+  const attestationKey = dsa.generateKeyPair("ml-dsa-87");
+  writeFileSync(publicKeyFile, attestationKey.publicKey);
+  let previous:
+    | {
+        result: string;
+        attestation: { deviceId: string; firmware: string; signature: string };
+      }
+    | undefined;
   for (let rev = 0; rev < 2; rev++) {
     const pair = isKem
       ? kem.generateKeyPair("ml-kem-1024")
@@ -38,38 +67,66 @@ for (const [subject, purpose] of Object.entries(subjects)) {
       publicKey: Buffer.from(pair.publicKey).toString("base64"),
       x25519Spki: "",
     });
-    local.set(handle, pair.secretKey);
+    local.set(handle, {
+      secretKey: pair.secretKey,
+      publicKeySha384: createHash("sha384")
+        .update(pair.publicKey)
+        .digest("hex"),
+    });
   }
   const server = createServer((req, res) => {
     const chunks: Buffer[] = [];
     req.on("data", (c: Buffer) => chunks.push(c));
     req.on("end", () => {
       try {
-        if (req.method !== "POST" || req.url !== "/v1/operation")
+        if (req.method !== "POST" || req.url !== "/v2/operation")
           throw new Error();
-        const request = JSON.parse(Buffer.concat(chunks).toString()) as {
-          subject: string;
-          purpose: string;
-          handle: string;
-          operation: string;
-          algorithm: string;
-          input: string;
-        };
+        const request = JSON.parse(
+          Buffer.concat(chunks).toString(),
+        ) as ManagedCustodyRequest;
         const key = local.get(request.handle);
         if (
           request.subject !== subject ||
           request.purpose !== purpose ||
           !key ||
+          request.publicKeySha384 !== key.publicKeySha384 ||
+          !/^[0-9a-f]{64}$/.test(request.attestationNonce) ||
+          !Number.isSafeInteger(request.keyRevision) ||
+          request.keyRevision < 1 ||
           request.operation !== (isKem ? "decapsulate" : "sign") ||
           request.algorithm !== (isKem ? "ML-KEM-1024" : "ML-DSA-87")
         )
           throw new Error();
         const input = Buffer.from(request.input, "base64");
+        if (input.toString("base64") !== request.input) throw new Error();
+        const kind =
+          selectedFault?.subject === subject ? selectedFault.kind : undefined;
+        if (kind === "replay") {
+          if (!previous) throw new Error();
+          res.end(JSON.stringify(previous));
+          return;
+        }
         const output = isKem
-          ? kem.decapsulate(input, key, "ml-kem-1024")
-          : dsa.sign(input, key, "ml-dsa-87").signature;
+          ? kem.decapsulate(input, key.secretKey, "ml-kem-1024")
+          : dsa.sign(input, key.secretKey, "ml-dsa-87").signature;
+        const signedRequest =
+          kind === "revision"
+            ? { ...request, keyRevision: request.keyRevision + 1 }
+            : request;
+        const signature = Buffer.from(
+          dsa.sign(
+            encodeManagedCustodyReceipt(identity, signedRequest, output),
+            attestationKey.secretKey,
+            "ml-dsa-87",
+          ).signature,
+        ).toString("base64");
+        const result = Buffer.from(output);
+        if (kind === "result") result[0] = result[0]! ^ 1;
+        const attestation = { ...identity, signature };
+        const reply = { result: result.toString("base64"), attestation };
+        if (!kind) previous = reply;
         res.end(
-          JSON.stringify({ result: Buffer.from(output).toString("base64") }),
+          JSON.stringify(kind === "missing" ? { result: reply.result } : reply),
         );
       } catch {
         res.writeHead(403);

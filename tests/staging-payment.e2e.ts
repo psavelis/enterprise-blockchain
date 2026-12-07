@@ -18,7 +18,12 @@ import { tmpdir } from "node:os";
 import type { Server } from "node:tls";
 import type { AddressInfo } from "node:net";
 import { testCustody } from "./fixtures/staging-custody-fixture.js";
-import { signStagingApproval } from "./fixtures/staging-fixture-sdk.js";
+import {
+  createStagingEnvelope,
+  ManagedBankProvider,
+  receiveStagingEnvelope,
+  signStagingApproval,
+} from "./fixtures/staging-fixture-sdk.js";
 import { runStagingPayment } from "../examples/quantum-safe-payment/staging.js";
 import type { StrictPaymentHop as PaymentHop } from "../packages/enterprise-blockchain/src/integrations/shared/payment-transport.js";
 const run = promisify(execFile);
@@ -69,6 +74,73 @@ function submitPayment(config: string, request: string) {
     request,
   ]);
 }
+test("the SDK refuses missing, replayed or mismatched custody evidence before settlement", async () => {
+  const directory = mkdtempSync(join(tmpdir(), "pay-attest-"));
+  const fx = await testCustody(directory);
+  try {
+    const risk = fx.provider("risk");
+    const approve = () => signStagingApproval(fx.store, risk, fx.instruction);
+    assert.equal(approve().subject, "risk");
+    for (const fault of ["missing", "revision", "replay"] as const) {
+      await fx.fault("risk", fault);
+      assert.throws(
+        approve,
+        /Managed custody unavailable or invalid result/,
+        fault,
+      );
+    }
+    await fx.fault("risk");
+    const trust = fx.custodyTrust("risk");
+    const sameKey = new ManagedBankProvider(
+      "risk",
+      join(directory, "risk.sock"),
+      () => fx.store.directory(),
+      { ...trust, publicKey: Buffer.from(fx.key("risk").publicKey, "base64") },
+    );
+    assert.throws(
+      () => signStagingApproval(fx.store, sameKey, fx.instruction),
+      /Custody attestation requires a separate key/,
+    );
+    for (const wrong of [
+      { ...trust, firmware: "unapproved-firmware" },
+      { ...trust, deviceId: "unapproved-device" },
+      { ...trust, publicKey: fx.custodyTrust("audit").publicKey },
+    ]) {
+      const officer = new ManagedBankProvider(
+        "risk",
+        join(directory, "risk.sock"),
+        () => fx.store.directory(),
+        wrong,
+      );
+      assert.throws(
+        () => signStagingApproval(fx.store, officer, fx.instruction),
+        /Managed custody unavailable or invalid result/,
+      );
+    }
+
+    const approvals = fx.officers.map((subject) =>
+      signStagingApproval(fx.store, fx.provider(subject), fx.instruction),
+    );
+    const envelope = createStagingEnvelope(fx.store, fx.provider("sender"), {
+      instruction: fx.instruction,
+      approvals,
+    });
+    const receiver = fx.provider("receiver");
+    const receive = () =>
+      receiveStagingEnvelope(fx.store, receiver, "sender", envelope);
+    await fx.fault("receiver", "result");
+    assert.throws(receive, /Managed custody unavailable or invalid result/);
+    assert.equal(fx.store.balance("eur-clearing"), 0);
+    await fx.fault("receiver");
+    const original = receive();
+    assert.equal(fx.store.balance("eur-clearing"), fx.instruction.cents);
+    assert.deepEqual(receive(), original);
+  } finally {
+    fx.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
 test("staging CLI credits eight authorized payments through the ingress and its separately trusted backend", async () => {
   const dir = mkdtempSync(join(tmpdir(), "pay-load-"));
   const fx = await testCustody(dir);
@@ -85,6 +157,7 @@ test("staging CLI credits eight authorized payments through the ingress and its 
       database: fx.file,
       registrarPublicKeyFile: join(dir, "registrar.pub"),
       custodySocket: join(dir, subject + ".sock"),
+      custodyAttestation: fx.custodyConfig(subject),
     });
     const receiver = await runStagingPayment([
       "receiver",
@@ -252,6 +325,7 @@ test("strict payment TLS rotates both hops and rejects retired credentials witho
       database: fx.file,
       registrarPublicKeyFile: join(dir, "registrar.pub"),
       custodySocket: join(dir, subject + ".sock"),
+      custodyAttestation: fx.custodyConfig(subject),
     };
   }
   function port(server: Server) {

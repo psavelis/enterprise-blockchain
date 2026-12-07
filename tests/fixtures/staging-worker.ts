@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   ManagedBankProvider,
+  fixtureCustodyTrust,
   receiveStagingEnvelope,
   signStagingApproval,
 } from "./staging-fixture-sdk.js";
@@ -21,6 +22,7 @@ try {
     subject,
     join(dir, subject + ".sock"),
     () => store.directory(),
+    fixtureCustodyTrust(dir, subject),
   );
   const input: unknown = JSON.parse(readFileSync(inputFile, "utf8"));
   const result =

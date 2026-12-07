@@ -62,6 +62,7 @@ test("managed staging binds approval, custody, roster and exactly-once credit ac
       "receiver",
       join(dir, "unavailable.sock"),
       () => fx.store.directory(),
+      fx.custodyTrust("receiver"),
     );
     assert.throws(
       () => receiveStagingEnvelope(fx.store, fake, "sender", envelope),
@@ -71,6 +72,7 @@ test("managed staging binds approval, custody, roster and exactly-once credit ac
       "risk",
       join(dir, "audit.sock"),
       () => fx.store.directory(),
+      fx.custodyTrust("risk"),
     );
     assert.throws(
       () => signStagingApproval(fx.store, misbound, instruction),
