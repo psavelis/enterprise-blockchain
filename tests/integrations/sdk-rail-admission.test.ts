@@ -129,12 +129,10 @@ test("public strict SDK refuses Fabric credentials, Besu RPC and Corda flows bef
   }
 });
 
-test("strict SDK refuses both creating and dispatching a commercial TLS listener", (t) => {
+test("strict SDK refuses a commercial listener before initializing TLS", (t) => {
   const previous = process.env.PAYMENT_PROFILE;
   const identity = { peerDnsName: "fixture.test" } as PaymentTransportIdentity;
   const admitted = t.mock.fn();
-  process.env.PAYMENT_PROFILE = "commercial";
-  const commercial = createPaymentTransportServer(identity, admitted);
   try {
     for (const profile of ["cnsa-2.0", "unknown"]) {
       process.env.PAYMENT_PROFILE = profile;
@@ -142,9 +140,6 @@ test("strict SDK refuses both creating and dispatching a commercial TLS listener
         () => createPaymentTransportServer(identity, admitted),
         /strict payment profile|Unknown configured payment profile/,
       );
-      const destroy = t.mock.fn();
-      commercial.emit("secureConnection", { destroy });
-      assert.equal(destroy.mock.callCount(), 1);
       assert.equal(admitted.mock.callCount(), 0);
     }
   } finally {

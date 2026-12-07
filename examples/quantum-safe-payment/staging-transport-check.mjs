@@ -10,6 +10,7 @@ import {
 } from "../hybrid-kem-settlement/test-payment-hops.mjs";
 const sdkName = "@psavelis/enterprise-blockchain/payment-transport";
 const {
+  createPaymentTransportServer,
   sendStrictPayment,
   startStrictPaymentReceiver,
   startStrictPaymentIngress,
@@ -18,6 +19,31 @@ const {
   process.env.PAYMENT_PACKED_SDK === "1"
     ? await import(sdkName)
     : await import("../../packages/enterprise-blockchain/src/integrations/shared/payment-transport.js");
+
+// The staged payment runtime supports the hybrid commercial group. Exercise
+// dispatch on a listener whose TLS context was created before strict policy.
+const policy = process.env.PAYMENT_PROFILE;
+try {
+  process.env.PAYMENT_PROFILE = "commercial";
+  let admitted = 0;
+  const existing = createPaymentTransportServer(
+    { peerDnsName: "fixture.test" },
+    () => admitted++,
+  );
+  for (const configured of ["cnsa-2.0", "unknown"]) {
+    process.env.PAYMENT_PROFILE = configured;
+    let closed = 0;
+    existing.emit("secureConnection", { destroy: () => closed++ });
+    assert.equal(closed, 1);
+    assert.equal(admitted, 0);
+  }
+  console.log(
+    "Commercial TLS listener created before strict policy refused dispatch",
+  );
+} finally {
+  if (policy === undefined) delete process.env.PAYMENT_PROFILE;
+  else process.env.PAYMENT_PROFILE = policy;
+}
 
 const directory = mkdtempSync(join(tmpdir(), "payment-hop-test-"));
 const services = [];
