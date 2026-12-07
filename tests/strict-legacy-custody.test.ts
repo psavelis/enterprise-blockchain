@@ -27,10 +27,18 @@ const {
   ? ((await import(p2mrName)) as typeof import("../modules/p2mr/src/index.js"))
   : await import("../modules/p2mr/src/index.js");
 const mpcName = "@psavelis/enterprise-blockchain/mpc";
-const { MlDsaSigner, createSigningCeremony, certifyDocument, verifyDocument } =
-  packed
-    ? ((await import(mpcName)) as typeof import("../modules/mpc/src/index.js"))
-    : await import("../modules/mpc/src/index.js");
+const {
+  MlDsaSigner,
+  createSigningCeremony,
+  certifyDocument,
+  verifyDocument,
+  BankKeyDirectory,
+  SoftwareBankKeyProvider,
+  encodeBankKeyRecord,
+  encapsulateForBank,
+} = packed
+  ? ((await import(mpcName)) as typeof import("../modules/mpc/src/index.js"))
+  : await import("../modules/mpc/src/index.js");
 const strictRefusal = /unavailable in the strict payment profile/;
 const original = process.env.PAYMENT_PROFILE;
 
@@ -242,6 +250,81 @@ test("the strict SDK refuses software document key creation and recovery signing
     process.env.PAYMENT_PROFILE = "commercial";
     const restored = await certifyDocument(record, trust, approved, document);
     assert.ok(verifyDocument(record, trust, document, restored));
+  } finally {
+    restoreProfile();
+  }
+});
+
+test("the strict SDK confines process-local bank custody to the commercial profile", (t) => {
+  process.env.PAYMENT_PROFILE = "commercial";
+  try {
+    const dsa = new MlDsaSigner();
+    const registrar = dsa.generateKeyPair("ml-dsa-65");
+    const directory = new BankKeyDirectory(registrar.publicKey, () => 10);
+    const sender = new SoftwareBankKeyProvider("fixture-sender", directory);
+    const receiver = new SoftwareBankKeyProvider("fixture-receiver", directory);
+    const signing = sender.generate("instruction-signing");
+    const decryption = receiver.generate("envelope-decryption");
+    for (const key of [signing, decryption]) {
+      const record = {
+        ...key,
+        revision: 1,
+        validFrom: 0,
+        validUntil: 20,
+        revoked: false,
+      };
+      directory.publish(
+        record,
+        dsa.sign(encodeBankKeyRecord(record), registrar.secretKey, "ml-dsa-65")
+          .signature,
+      );
+    }
+    const bytes = Buffer.from("synthetic bank instruction");
+    assert.equal(
+      dsa.verify(
+        bytes,
+        sender.sign("instruction-signing", signing.handle, bytes),
+        Buffer.from(signing.publicKey, "base64"),
+        "ml-dsa-65",
+      ),
+      true,
+    );
+    const envelope = encapsulateForBank(directory, receiver.subject);
+    assert.deepEqual(
+      receiver.decapsulate(
+        envelope.handle,
+        envelope.x25519EphemeralPublicKeyDer,
+        envelope.kyberCiphertext,
+      ),
+      envelope.combinedKey,
+    );
+    const strictRegistrar = dsa.generateKeyPair("ml-dsa-87");
+    const strictDirectory = new BankKeyDirectory(
+      strictRegistrar.publicKey,
+      () => 10,
+      "cnsa-2.0",
+    );
+    assert.throws(
+      () => new SoftwareBankKeyProvider(sender.subject, strictDirectory),
+      strictRefusal,
+    );
+
+    process.env.PAYMENT_PROFILE = "cnsa-2.0";
+    for (const operation of [
+      () => new SoftwareBankKeyProvider(sender.subject, directory),
+      () => sender.generate("instruction-signing"),
+      () => receiver.generate("envelope-decryption"),
+      () => sender.sign("instruction-signing", signing.handle, bytes),
+      () => encapsulateForBank(directory, receiver.subject),
+      () =>
+        receiver.decapsulate(
+          envelope.handle,
+          envelope.x25519EphemeralPublicKeyDer,
+          envelope.kyberCiphertext,
+        ),
+    ])
+      assert.throws(operation, strictRefusal);
+    t.diagnostic("Process-local bank custody refused in strict SDK operations");
   } finally {
     restoreProfile();
   }

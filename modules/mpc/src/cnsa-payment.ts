@@ -5,10 +5,13 @@ import {
   hkdfSync,
   randomBytes,
 } from "node:crypto";
-import { BankKeyDirectory, SoftwareBankKeyProvider } from "./bank-keys.js";
+import type { BankKeyDirectory } from "./bank-keys.js";
 import { MlDsaSigner, ML_DSA_SIZES } from "./dsa.js";
 import { KyberKem, ML_KEM_SIZES } from "./kyber.js";
-import { CNSA_PAYMENT as profile } from "./payment-profile.js";
+import {
+  CNSA_PAYMENT as profile,
+  type PaymentProfile,
+} from "./payment-profile.js";
 
 export interface PaymentRoute {
   sender: string;
@@ -29,6 +32,22 @@ export interface CnsaPaymentEnvelope extends PaymentRoute {
   iv: string;
   tag: string;
   ciphertext: string;
+}
+
+export interface CnsaPaymentSender {
+  readonly subject: string;
+  readonly profile: PaymentProfile;
+  sign(
+    purpose: "instruction-signing",
+    handle: string,
+    bytes: Uint8Array,
+  ): Uint8Array;
+}
+
+export interface CnsaPaymentReceiver {
+  readonly subject: string;
+  readonly profile: PaymentProfile;
+  decapsulateCnsaPayment(handle: string, ciphertext: Uint8Array): Uint8Array;
 }
 
 type Header = Omit<CnsaPaymentEnvelope, "iv" | "tag" | "ciphertext">;
@@ -88,7 +107,7 @@ function decode(value: unknown, size?: number): Buffer {
 /** Seal a version 2 instruction using the enrolled sender and recipient keys. */
 export function sealCnsaPayment(
   directory: BankKeyDirectory,
-  sender: Pick<SoftwareBankKeyProvider, "subject" | "profile" | "sign">,
+  sender: CnsaPaymentSender,
   route: PaymentRoute,
   instruction: Uint8Array,
 ): CnsaPaymentEnvelope {
@@ -152,10 +171,7 @@ export function sealCnsaPayment(
 /** Release instruction bytes only after the expected route, envelope and sender authenticate. */
 export function openCnsaPayment(
   directory: BankKeyDirectory,
-  receiver: Pick<
-    SoftwareBankKeyProvider,
-    "subject" | "profile" | "decapsulateCnsaPayment"
-  >,
+  receiver: CnsaPaymentReceiver,
   expected: PaymentRoute,
   envelope: CnsaPaymentEnvelope,
 ): Buffer {

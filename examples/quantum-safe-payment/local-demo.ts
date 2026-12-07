@@ -13,6 +13,8 @@ import type {
   Officer,
   PaymentOrder,
   CnsaPaymentEnvelope,
+  CnsaPaymentSender,
+  CnsaPaymentReceiver,
 } from "../../modules/mpc/src/index";
 /**
  * Domain-specific salt for HKDF key derivation in quantum-safe payments.
@@ -199,14 +201,6 @@ const directory = new BankKeyDirectory(
   enrollmentClock,
   profile.name,
 );
-const sender = new SoftwareBankKeyProvider(
-  INSTRUCTION.originatingBank.bic,
-  directory,
-);
-const receiver = new SoftwareBankKeyProvider(
-  INSTRUCTION.receivingBank.bic,
-  directory,
-);
 function publish(
   key: BankKey,
   revision: number,
@@ -228,28 +222,37 @@ function publish(
   target.publish(record, signature);
 }
 
-const previous = sender.generate("instruction-signing");
-publish(previous, 1);
-publish(previous, 2, true);
 const instructionBytes = encodeInstruction(INSTRUCTION);
-assert.throws(
-  () => sender.sign("instruction-signing", previous.handle, instructionBytes),
-  /unavailable/,
-);
-const signing = sender.generate("instruction-signing");
-publish(signing, 3);
-const decryption = receiver.generate("envelope-decryption");
-publish(decryption, 1);
-assert.throws(
-  () =>
-    receiver.sign("instruction-signing", decryption.handle, instructionBytes),
-  /unavailable/,
-);
-console.log(
-  "Software bank directory: revoked and wrong-purpose handles refused",
-);
 
 function receiveCommercial(): SettlementInstruction {
+  const sender = new SoftwareBankKeyProvider(
+    INSTRUCTION.originatingBank.bic,
+    directory,
+  );
+  const receiver = new SoftwareBankKeyProvider(
+    INSTRUCTION.receivingBank.bic,
+    directory,
+  );
+  const previous = sender.generate("instruction-signing");
+  publish(previous, 1);
+  publish(previous, 2, true);
+  assert.throws(
+    () => sender.sign("instruction-signing", previous.handle, instructionBytes),
+    /unavailable/,
+  );
+  const signing = sender.generate("instruction-signing");
+  publish(signing, 3);
+  const decryption = receiver.generate("envelope-decryption");
+  publish(decryption, 1);
+  assert.throws(
+    () =>
+      receiver.sign("instruction-signing", decryption.handle, instructionBytes),
+    /unavailable/,
+  );
+  console.log(
+    "Software bank directory: revoked and wrong-purpose handles refused",
+  );
+
   const signature = sender.sign(
     "instruction-signing",
     signing.handle,
@@ -325,6 +328,74 @@ function receiveStrict(): SettlementInstruction {
     sender: INSTRUCTION.originatingBank.bic,
     recipient: INSTRUCTION.receivingBank.bic,
     reference: INSTRUCTION.instructionId,
+  };
+  // Use ephemeral fixture keys for this local algorithm demonstration.
+  const kem = new KyberKem();
+  const signerKeys = dsaSigner.generateKeyPair("ml-dsa-87");
+  const recipientKeys = kem.generateKeyPair("ml-kem-1024");
+  const signing: BankKey = {
+    subject: route.sender,
+    purpose: "instruction-signing",
+    handle: "demo-instruction-signing",
+    algorithm: "ML-DSA-87",
+    publicKey: Buffer.from(signerKeys.publicKey).toString("base64"),
+    x25519Spki: "",
+  };
+  const decryption: BankKey = {
+    subject: route.recipient,
+    purpose: "envelope-decryption",
+    handle: "demo-envelope-decryption",
+    algorithm: "ML-KEM-1024",
+    publicKey: Buffer.from(recipientKeys.publicKey).toString("base64"),
+    x25519Spki: "",
+  };
+  const retiredKeys = dsaSigner.generateKeyPair("ml-dsa-87");
+  const retired = {
+    ...signing,
+    handle: "retired-demo-signing",
+    publicKey: Buffer.from(retiredKeys.publicKey).toString("base64"),
+  };
+  publish(retired, 1);
+  publish(retired, 2, true);
+  assert.throws(
+    () =>
+      directory.resolve(route.sender, "instruction-signing", retired.handle),
+    /unavailable/,
+  );
+  publish(signing, 3);
+  publish(decryption, 1);
+  assert.throws(
+    () =>
+      directory.resolve(
+        route.recipient,
+        "instruction-signing",
+        decryption.handle,
+      ),
+    /unavailable/,
+  );
+  console.log(
+    "Synthetic bank directory: revoked and wrong-purpose handles refused",
+  );
+
+  const sender: CnsaPaymentSender = {
+    subject: route.sender,
+    profile: "cnsa-2.0",
+    sign(purpose, handle, bytes) {
+      directory.resolve(route.sender, purpose, handle);
+      return dsaSigner.sign(bytes, signerKeys.secretKey, "ml-dsa-87").signature;
+    },
+  };
+  const receiver: CnsaPaymentReceiver = {
+    subject: route.recipient,
+    profile: "cnsa-2.0",
+    decapsulateCnsaPayment(handle, ciphertext) {
+      directory.resolve(route.recipient, "envelope-decryption", handle);
+      return kem.decapsulate(
+        ciphertext,
+        recipientKeys.secretKey,
+        "ml-kem-1024",
+      );
+    },
   };
   const sealed = sealCnsaPayment(directory, sender, route, instructionBytes);
   const wire = JSON.stringify(sealed);

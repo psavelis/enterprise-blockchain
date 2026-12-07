@@ -1,6 +1,6 @@
 # Managed payment custody in staging
 
-Each bank submits instructions through its own custody agent. The receiver credits EUR accounts in a persistent SQLite database. A consortium registrar authenticates public enrollment, the three-officer roster and opening balances. Private signing and decapsulation keys remain with the configured agent. The receiver process handles each temporary ML-KEM shared secret and decrypted instruction.
+Each bank submits instructions through its own custody agent. The receiver credits EUR accounts in a persistent SQLite database. A consortium registrar authenticates public enrollment, the three-officer roster and opening balances. Private signing and decapsulation keys remain with the configured agent. The receiver process handles each temporary ML-KEM shared secret and decrypted instruction. The SDK limits its process-local bank provider to commercial custody. The strict local algorithm demonstration uses only ephemeral example keys.
 
 ## Provisioning and failover
 

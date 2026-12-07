@@ -1,7 +1,8 @@
 import { createPublicKey, randomUUID } from "node:crypto";
 import { MlDsaSigner } from "./dsa.js";
 import { HybridKem } from "./hybrid-kem.js";
-import { KyberKem, ML_KEM_SIZES } from "./kyber.js";
+import { ML_KEM_SIZES } from "./kyber.js";
+import { requireCommercialPaymentProcess } from "../../shared/src/payment-process-profile.js";
 import {
   CNSA_PAYMENT,
   paymentProfile,
@@ -32,7 +33,6 @@ export interface BankKeyRecord extends BankKey {
 
 const dsa = new MlDsaSigner();
 const kem = new HybridKem();
-const standalone = new KyberKem();
 export function encodeBankKeyRecord(r: BankKeyRecord): Buffer {
   return Buffer.from(
     JSON.stringify([
@@ -127,10 +127,9 @@ export class BankKeyDirectory {
   }
 }
 
-/** Process-local educational provider. The owning process can access its memory. */
+/** Process-local bank custody for the commercial profile. */
 export class SoftwareBankKeyProvider {
   readonly #signing = new Map<string, Uint8Array>();
-  readonly #standalone = new Map<string, Uint8Array>();
   readonly #decryption = new Map<
     string,
     ReturnType<HybridKem["generateKeyPairs"]>
@@ -138,25 +137,24 @@ export class SoftwareBankKeyProvider {
   constructor(
     readonly subject: string,
     private readonly directory: BankKeyDirectory,
-  ) {}
+  ) {
+    this.requireCommercialCustody();
+  }
+
+  private requireCommercialCustody(): void {
+    requireCommercialPaymentProcess("Software bank custody");
+    if (this.directory.profile !== "commercial")
+      throw new Error(
+        "Software bank custody is unavailable in the strict payment profile",
+      );
+  }
+
   get profile(): PaymentProfile {
     return this.directory.profile;
   }
   generate(purpose: BankKeyPurpose): BankKey {
+    this.requireCommercialCustody();
     const handle = randomUUID();
-    const strict = this.profile === CNSA_PAYMENT.name;
-    if (purpose === "envelope-decryption" && strict) {
-      const keys = standalone.generateKeyPair("ml-kem-1024");
-      this.#standalone.set(handle, keys.secretKey);
-      return {
-        subject: this.subject,
-        purpose,
-        handle,
-        algorithm: "ML-KEM-1024",
-        publicKey: Buffer.from(keys.publicKey).toString("base64"),
-        x25519Spki: "",
-      };
-    }
     if (purpose === "envelope-decryption") {
       const keys = kem.generateKeyPairs();
       this.#decryption.set(handle, keys);
@@ -171,13 +169,13 @@ export class SoftwareBankKeyProvider {
           .toString("base64"),
       };
     }
-    const keys = dsa.generateKeyPair(paymentProfile(this.profile).signature);
+    const keys = dsa.generateKeyPair("ml-dsa-65");
     this.#signing.set(handle, keys.secretKey);
     return {
       subject: this.subject,
       purpose,
       handle,
-      algorithm: strict ? "ML-DSA-87" : "ML-DSA-65",
+      algorithm: "ML-DSA-65",
       publicKey: Buffer.from(keys.publicKey).toString("base64"),
       x25519Spki: "",
     };
@@ -187,28 +185,19 @@ export class SoftwareBankKeyProvider {
     handle: string,
     bytes: Uint8Array,
   ): Uint8Array {
+    this.requireCommercialCustody();
     this.directory.resolve(this.subject, purpose, handle);
     const key = this.#signing.get(handle);
     if (!key) throw new Error("Unknown signing handle");
-    return dsa.sign(bytes, key, paymentProfile(this.profile).signature)
-      .signature;
-  }
-  decapsulateCnsaPayment(handle: string, ciphertext: Uint8Array): Uint8Array {
-    if (this.profile !== CNSA_PAYMENT.name)
-      throw new Error("CNSA payment profile required");
-    this.directory.resolve(this.subject, "envelope-decryption", handle);
-    const secretKey = this.#standalone.get(handle);
-    if (!secretKey) throw new Error("Unknown decryption handle");
-    return standalone.decapsulate(ciphertext, secretKey, "ml-kem-1024");
+    return dsa.sign(bytes, key, "ml-dsa-65").signature;
   }
   decapsulate(
     handle: string,
     ephemeral: Buffer,
     ciphertext: Uint8Array,
   ): Buffer {
+    this.requireCommercialCustody();
     this.directory.resolve(this.subject, "envelope-decryption", handle);
-    if (this.profile !== "commercial")
-      throw new Error("Commercial payment profile required");
     const keys = this.#decryption.get(handle);
     if (!keys) throw new Error("Unknown decryption handle");
     return kem.decapsulate(
@@ -223,6 +212,7 @@ export function encapsulateForBank(
   directory: BankKeyDirectory,
   subject: string,
 ) {
+  requireCommercialPaymentProcess("Commercial bank encapsulation");
   if (directory.profile !== "commercial")
     throw new Error("Commercial payment profile required");
   const record = directory.resolve(subject, "envelope-decryption");
