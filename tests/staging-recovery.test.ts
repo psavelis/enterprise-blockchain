@@ -17,6 +17,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
+import { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
 import test from "node:test";
 import { promisify } from "node:util";
@@ -28,6 +29,7 @@ import {
   receiveStagingEnvelope,
   restoreStagingBackup,
   restoreEncryptedStagingBackup,
+  readStagingRecoveryStateSha384,
   signStagingApproval,
 } from "./fixtures/staging-fixture-sdk.js";
 
@@ -37,6 +39,7 @@ test("verified backup recovery preserves balances, replay protection and revocat
   const fx = await testCustody(dir);
   try {
     const registrar = readFileSync(join(dir, "registrar.pub"));
+    const staleState = readStagingRecoveryStateSha384(fx.file, registrar);
     const original = fx.instruction;
     const earlier = { ...original, nonce: "earlier-unspent-order" };
     const staleEnvelope = createStagingEnvelope(
@@ -58,7 +61,11 @@ test("verified backup recovery preserves balances, replay protection and revocat
 
     const members = ["risk", "payments", "replacement"];
     fx.rotate(members, 2);
+    const rotatedState = readStagingRecoveryStateSha384(fx.file, registrar);
+    assert.notEqual(rotatedState, staleState);
     fx.enroll(fx.key("audit"), 2, true);
+    const revokedState = readStagingRecoveryStateSha384(fx.file, registrar);
+    assert.notEqual(revokedState, rotatedState);
     const currentEnvelope = createStagingEnvelope(
       fx.store,
       fx.provider("sender"),
@@ -72,6 +79,8 @@ test("verified backup recovery preserves balances, replay protection and revocat
     const receive = (wire: unknown) =>
       receiveStagingEnvelope(fx.store, fx.provider("receiver"), "sender", wire);
     const receipt = receive(currentEnvelope);
+    const currentState = readStagingRecoveryStateSha384(fx.file, registrar);
+    assert.notEqual(currentState, revokedState);
 
     const currentFile = join(dir, "current.sqlite");
     const currentDigest = await createStagingBackup(
@@ -80,8 +89,48 @@ test("verified backup recovery preserves balances, replay protection and revocat
       registrar,
     );
     assert.notEqual(staleDigest, currentDigest);
+    await assert.rejects(
+      () =>
+        restoreStagingBackup(
+          staleFile,
+          join(dir, "rolled-back.sqlite"),
+          registrar,
+          staleDigest,
+          currentState,
+        ),
+      /independently approved settlement state/,
+    );
+    assert.equal(existsSync(join(dir, "rolled-back.sqlite")), false);
+    assert.equal(
+      readStagingRecoveryStateSha384(currentFile, registrar),
+      currentState,
+    );
     assert.equal(statSync(currentFile).mode & 0o777, 0o600);
     const restoredFile = join(dir, "restored.sqlite");
+    const changedState = join(dir, "changed-balance.sqlite");
+    copyFileSync(currentFile, changedState);
+    const changed = new DatabaseSync(changedState);
+    try {
+      changed
+        .prepare("UPDATE st_account SET cents=cents+1 WHERE id=?")
+        .run("eur-clearing");
+    } finally {
+      changed.close();
+    }
+    const changedDigest = createHash("sha384")
+      .update(readFileSync(changedState))
+      .digest("hex");
+    await assert.rejects(
+      restoreStagingBackup(
+        changedState,
+        restoredFile,
+        registrar,
+        changedDigest,
+        currentState,
+      ),
+      /independently approved settlement state/,
+    );
+    assert.equal(existsSync(restoredFile), false);
     const tamperedFile = join(dir, "tampered.sqlite");
     copyFileSync(currentFile, tamperedFile);
     const tampered = readFileSync(tamperedFile);
@@ -89,7 +138,13 @@ test("verified backup recovery preserves balances, replay protection and revocat
     writeFileSync(tamperedFile, tampered);
     for (const backup of [staleFile, tamperedFile]) {
       await assert.rejects(
-        restoreStagingBackup(backup, restoredFile, registrar, currentDigest),
+        restoreStagingBackup(
+          backup,
+          restoredFile,
+          registrar,
+          currentDigest,
+          currentState,
+        ),
         /independently approved digest/,
       );
       assert.equal(existsSync(restoredFile), false);
@@ -100,6 +155,7 @@ test("verified backup recovery preserves balances, replay protection and revocat
         restoredFile,
         Buffer.alloc(registrar.length),
         currentDigest,
+        currentState,
       ),
       /trust anchor mismatch/,
     );
@@ -111,12 +167,23 @@ test("verified backup recovery preserves balances, replay protection and revocat
         restoredFile,
         registrar,
         currentDigest,
+        currentState,
       ),
       currentDigest,
     );
     await assert.rejects(
-      restoreStagingBackup(currentFile, restoredFile, registrar, currentDigest),
+      restoreStagingBackup(
+        currentFile,
+        restoredFile,
+        registrar,
+        currentDigest,
+        currentState,
+      ),
       /destination .* already exists/,
+    );
+    assert.equal(
+      readStagingRecoveryStateSha384(restoredFile, registrar),
+      currentState,
     );
     // Stop using the original writer before opening the restored database.
     fx.restart(restoredFile);
@@ -158,6 +225,7 @@ test("encrypted backups authenticate the approved archive and its key version ac
     };
     activeBytes.fill(0);
 
+    const oldState = readStagingRecoveryStateSha384(fx.file, registrar);
     const oldArchive = join(dir, "previous.archive");
     const oldDigest = await createEncryptedStagingBackup(
       fx.file,
@@ -183,6 +251,8 @@ test("encrypted backups authenticate the approved archive and its key version ac
         envelope,
       );
     const receipt = receive();
+    const currentState = readStagingRecoveryStateSha384(fx.file, registrar);
+    assert.notEqual(currentState, oldState);
 
     const activeArchive = join(dir, "active.archive");
     const activeDigest = await createEncryptedStagingBackup(
@@ -217,6 +287,18 @@ test("encrypted backups authenticate the approved archive and its key version ac
     );
 
     const destination = join(dir, "replacement.sqlite");
+    await assert.rejects(
+      restoreEncryptedStagingBackup(
+        oldArchive,
+        destination,
+        registrar,
+        oldDigest,
+        oldKey,
+        currentState,
+      ),
+      /independently approved settlement state/,
+    );
+    assert.equal(existsSync(destination), false);
     for (const [archive, digest] of [
       [oldArchive, activeDigest],
       [corruptedArchive, activeDigest],
@@ -228,6 +310,7 @@ test("encrypted backups authenticate the approved archive and its key version ac
           registrar,
           digest!,
           activeKey,
+          currentState,
         ),
         /independently approved digest/,
       );
@@ -239,6 +322,7 @@ test("encrypted backups authenticate the approved archive and its key version ac
         registrar,
         plainDigest,
         activeKey,
+        currentState,
       ),
       /archive format is invalid/,
     );
@@ -253,6 +337,7 @@ test("encrypted backups authenticate the approved archive and its key version ac
           registrar,
           activeDigest,
           key,
+          currentState,
         ),
         /authenticate/,
       );
@@ -264,6 +349,7 @@ test("encrypted backups authenticate the approved archive and its key version ac
         registrar,
         corruptedDigest,
         activeKey,
+        currentState,
       ),
       /authenticate/,
     );
@@ -274,6 +360,7 @@ test("encrypted backups authenticate the approved archive and its key version ac
         Buffer.alloc(registrar.length),
         activeDigest,
         activeKey,
+        currentState,
       ),
       /trust anchor mismatch/,
     );
@@ -291,6 +378,7 @@ test("encrypted backups authenticate the approved archive and its key version ac
         registrar,
         oldDigest,
         oldKey,
+        oldState,
       ),
       oldDigest,
     );
@@ -301,6 +389,7 @@ test("encrypted backups authenticate the approved archive and its key version ac
         registrar,
         activeDigest,
         activeKey,
+        currentState,
       ),
       activeDigest,
     );
@@ -323,9 +412,13 @@ test("encrypted backups authenticate the approved archive and its key version ac
           "--staging",
           role,
           config,
-          cliArchive,
+          ...(role === "recovery-checkpoint" ? [] : [cliArchive]),
         ]);
-        return JSON.parse(stdout) as { sha384: string; keyId: string };
+        return JSON.parse(stdout) as {
+          sha384?: string;
+          keyId?: string;
+          stateSha384?: string;
+        };
       };
       writeFileSync(
         config,
@@ -335,19 +428,40 @@ test("encrypted backups authenticate the approved archive and its key version ac
           recoveryEncryption,
         }),
       );
+      const checkpoint = await runRecovery("recovery-checkpoint");
+      assert.equal(checkpoint.stateSha384, currentState);
       const approved = await runRecovery("backup-encrypted");
       assert.equal(approved.keyId, activeKey.id);
       const cliDatabase = join(dir, "cli-replacement.sqlite");
+      const replacement = {
+        database: cliDatabase,
+        registrarPublicKeyFile: registrarFile,
+        recoveryEncryption,
+        recoveryBackupSha384: approved.sha384,
+      };
+      writeFileSync(config, JSON.stringify(replacement));
+      await assert.rejects(
+        runRecovery("restore-encrypted"),
+        /approved settlement state SHA-384/,
+      );
+      writeFileSync(
+        config,
+        JSON.stringify({ ...replacement, recoveryStateSha384: oldState }),
+      );
+      await assert.rejects(
+        runRecovery("restore-encrypted"),
+        /differs from the independently approved settlement state/,
+      );
+      assert.equal(existsSync(cliDatabase), false);
       writeFileSync(
         config,
         JSON.stringify({
-          database: cliDatabase,
-          registrarPublicKeyFile: registrarFile,
-          recoveryEncryption,
-          recoveryBackupSha384: approved.sha384,
+          ...replacement,
+          recoveryStateSha384: checkpoint.stateSha384,
         }),
       );
       assert.deepEqual(await runRecovery("restore-encrypted"), approved);
+      assert.deepEqual(await runRecovery("recovery-checkpoint"), checkpoint);
       fx.restart(cliDatabase);
       assert.deepEqual(receive(), receipt);
       assert.equal(fx.store.balance("eur-clearing"), 250);

@@ -20,6 +20,7 @@ const {
   createEncryptedStagingBackup,
   restoreStagingBackup,
   restoreEncryptedStagingBackup,
+  readStagingRecoveryStateSha384,
   verifyStagingReceipt,
 } = (await import(sdkName)) as typeof import("../../modules/mpc/src/index.js");
 import type { StrictPaymentHop } from "../../packages/enterprise-blockchain/src/integrations/shared/payment-transport.js";
@@ -38,6 +39,7 @@ interface StagingConfig {
   database: string;
   registrarPublicKeyFile: string;
   recoveryBackupSha384?: string;
+  recoveryStateSha384?: string;
   recoveryEncryption?: { keyId: string; keyFile: string };
   subject: string;
   custodySocket: string;
@@ -54,8 +56,9 @@ function read<T>(file: string): T {
 }
 export async function runStagingPayment(args: string[]) {
   const [role, configFile, inputFile] = args;
-  const server = role === "ingress" || role === "receiver";
-  if (!configFile || args.length !== (server ? 2 : 3))
+  const withoutInput =
+    role === "ingress" || role === "receiver" || role === "recovery-checkpoint";
+  if (!configFile || args.length !== (withoutInput ? 2 : 3))
     throw new Error(
       "Expected staging role, config file and input file (sender/approval/administration)",
     );
@@ -64,6 +67,17 @@ export async function runStagingPayment(args: string[]) {
     return startStrictPaymentIngress(config.inbound, config.outbound);
   }
   const registrarPublicKey = readFileSync(config.registrarPublicKeyFile);
+  if (role === "recovery-checkpoint") {
+    console.log(
+      JSON.stringify({
+        stateSha384: readStagingRecoveryStateSha384(
+          config.database,
+          registrarPublicKey,
+        ),
+      }),
+    );
+    return;
+  }
   if (role === "backup-encrypted" || role === "restore-encrypted") {
     const encryption = config.recoveryEncryption;
     if (
@@ -100,6 +114,7 @@ export async function runStagingPayment(args: string[]) {
             registrarPublicKey,
             config.recoveryBackupSha384 ?? "",
             backupKey,
+            config.recoveryStateSha384 ?? "",
           );
     console.log(JSON.stringify({ sha384, keyId: backupKey.id }));
     return;
@@ -119,6 +134,7 @@ export async function runStagingPayment(args: string[]) {
       config.database,
       registrarPublicKey,
       config.recoveryBackupSha384 ?? "",
+      config.recoveryStateSha384 ?? "",
     );
     console.log(JSON.stringify({ sha384 }));
     return;

@@ -22,6 +22,7 @@ export const {
   createEncryptedStagingBackup,
   restoreStagingBackup,
   restoreEncryptedStagingBackup,
+  readStagingRecoveryStateSha384,
   verifyStagingReceipt,
   stagingAccountBytes,
   encodeStagingPolicy,

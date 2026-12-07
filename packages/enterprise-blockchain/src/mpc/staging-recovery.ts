@@ -23,7 +23,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { dirname, isAbsolute, join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
+import { DatabaseSync, type SQLOutputValue } from "node:sqlite";
 import { pipeline } from "node:stream/promises";
 import { paymentSigningKeySize } from "./payment-profile.js";
 
@@ -125,15 +125,81 @@ function takeSnapshot(
   }
 }
 
-function validateSnapshot(temporary: string, registrarPublicKey: Uint8Array) {
-  const restored = new DatabaseSync(temporary, { readOnly: true });
+const recoveryStateTables = [
+  [
+    "enrollments",
+    "SELECT id,subject,purpose,revision,handle,record,signature FROM st_bank ORDER BY id",
+  ],
+  [
+    "rosters",
+    "SELECT revision,document,signature FROM st_policy ORDER BY revision",
+  ],
+  [
+    "accounts",
+    "SELECT id,owner,cents,opening,signature FROM st_account ORDER BY id COLLATE BINARY",
+  ],
+  [
+    "postings",
+    "SELECT nonce,receipt,order_bytes,policy_revision,approvals FROM st_posting ORDER BY nonce COLLATE BINARY",
+  ],
+] as const;
+
+function encodeStateValue(value: SQLOutputValue) {
+  if (typeof value === "bigint") return ["integer", value.toString()];
+  if (value instanceof Uint8Array)
+    return ["blob", Buffer.from(value).toString("base64")];
+  return value;
+}
+
+/** Read the logical state of a reconciled ledger under one SQLite read transaction. */
+export function readStagingRecoveryStateSha384(
+  database: string,
+  registrarPublicKey: Uint8Array,
+): string {
+  requireAbsoluteSource(database);
+  const reader = new DatabaseSync(database, { readOnly: true });
   try {
-    verifyRegistrar(restored, registrarPublicKey);
-    if (restored.prepare("PRAGMA quick_check").get()?.quick_check !== "ok")
+    reader.exec("PRAGMA busy_timeout=5000; BEGIN");
+    verifyRegistrar(reader, registrarPublicKey);
+    if (reader.prepare("PRAGMA quick_check").get()?.quick_check !== "ok")
       throw new Error("Recovery snapshot failed SQLite consistency validation");
+
+    const hash = createHash("sha384");
+    hash.update(
+      JSON.stringify([
+        "staging-recovery-state/v1",
+        Buffer.from(registrarPublicKey).toString("base64"),
+      ]) + "\n",
+    );
+    for (const [name, query] of recoveryStateTables) {
+      hash.update(JSON.stringify(["table", name]) + "\n");
+      const statement = reader.prepare(query);
+      statement.setReadBigInts(true);
+      for (const row of statement.iterate()) {
+        const columns = Object.keys(row)
+          .sort()
+          .map((column) => [column, encodeStateValue(row[column]!)]);
+        hash.update(JSON.stringify(columns) + "\n");
+      }
+    }
+    return hash.digest("hex");
   } finally {
-    restored.close();
+    reader.close();
   }
+}
+
+function validateSnapshot(
+  temporary: string,
+  registrarPublicKey: Uint8Array,
+  expectedStateSha384: string,
+) {
+  if (
+    readStagingRecoveryStateSha384(temporary, registrarPublicKey) !==
+    expectedStateSha384
+  )
+    throw new Error(
+      "Recovery snapshot differs from the independently approved settlement state",
+    );
 }
 
 function requireAbsoluteSource(source: string) {
@@ -141,14 +207,15 @@ function requireAbsoluteSource(source: string) {
     throw new Error("Recovery source must be an absolute path");
 }
 
-function requireApprovedDigest(expectedSha384: string) {
+function requireApprovedDigest(
+  expectedSha384: string,
+  label = "SHA-384 digest",
+) {
   if (
     typeof expectedSha384 !== "string" ||
     !/^[a-f0-9]{96}$/.test(expectedSha384)
   )
-    throw new Error(
-      "Recovery requires the independently approved SHA-384 digest",
-    );
+    throw new Error("Recovery requires the independently approved " + label);
 }
 
 async function verifyDigest(file: string, expectedSha384: string) {
@@ -173,19 +240,21 @@ export function createStagingBackup(
   });
 }
 
-/** Restore only the exact snapshot pinned by the operator's independently authenticated recovery record. */
+/** Restore the approved snapshot only if it matches the independently pinned ledger state. */
 export function restoreStagingBackup(
   backup: string,
   destination: string,
   registrarPublicKey: Uint8Array,
   expectedSha384: string,
+  expectedStateSha384: string,
 ): Promise<string> {
   requireAbsoluteSource(backup);
   requireApprovedDigest(expectedSha384);
+  requireApprovedDigest(expectedStateSha384, "settlement state SHA-384");
   return publishSnapshot(destination, async (temporary) => {
     copyFileSync(backup, temporary);
     const sha384 = await verifyDigest(temporary, expectedSha384);
-    validateSnapshot(temporary, registrarPublicKey);
+    validateSnapshot(temporary, registrarPublicKey, expectedStateSha384);
     return sha384;
   });
 }
@@ -226,16 +295,18 @@ export function createEncryptedStagingBackup(
   });
 }
 
-/** Restore an approved archive after authenticating its ciphertext and key ID. */
+/** Restore an archive with the approved ciphertext, key ID and independent ledger checkpoint. */
 export function restoreEncryptedStagingBackup(
   backup: string,
   destination: string,
   registrarPublicKey: Uint8Array,
   expectedSha384: string,
   { id, key }: StagingBackupKey,
+  expectedStateSha384: string,
 ): Promise<string> {
   requireAbsoluteSource(backup);
   requireApprovedDigest(expectedSha384);
+  requireApprovedDigest(expectedStateSha384, "settlement state SHA-384");
   validateBackupKey({ id, key });
   return publishSnapshot(destination, async (temporary) => {
     // Verify and decrypt the same private copy even if the source path is replaced.
@@ -277,7 +348,7 @@ export function restoreEncryptedStagingBackup(
       decipher,
       createWriteStream(temporary, { flags: "wx", mode: 0o600 }),
     );
-    validateSnapshot(temporary, registrarPublicKey);
+    validateSnapshot(temporary, registrarPublicKey, expectedStateSha384);
     return sha384;
   });
 }
