@@ -14,6 +14,7 @@ export const {
   encodeBankKeyRecord,
   encodeManagedCustodyReceipt,
   ManagedBankProvider,
+  ManagedCustodyError,
   archiveCnsaPayment,
   readCnsaPaymentArchive,
   rekeyCnsaPaymentArchive,
@@ -41,7 +42,14 @@ export type {
   StagingAccount,
 } from "../../modules/mpc/src/index.js";
 
-export type FixtureCustodyFault = "missing" | "result" | "revision" | "replay";
+export type FixtureCustodyFault =
+  | "missing"
+  | "result"
+  | "revision"
+  | "replay"
+  | "rejected"
+  | "malformed"
+  | "timeout";
 
 export function fixtureCustodyConfig(dir: string, subject: string) {
   return {

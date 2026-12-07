@@ -91,6 +91,17 @@ Return canonical base64 in `result`. This is the detached payment signature for 
 
 Return a non-success HTTP status for inaccessible or retired handles. Keep private keys, shared secrets, raw request and response bodies out of logs.
 
+The `/mpc` SDK exports `ManagedCustodyError` for local custody diagnostics. Record its `code` with an application correlation ID. Keep these diagnostics on the operator side of the payment boundary.
+
+| Code                  | Operator check                                                                                              |
+| --------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `CUSTODY_SOCKET`      | Verify the local socket path, owner and parent directory permissions.                                       |
+| `CUSTODY_TIMEOUT`     | Check bridge responsiveness, device health and request backlog. Reconcile settlement before retrying.       |
+| `CUSTODY_TRANSPORT`   | Check the local curl binary and whether it can reach the running bridge.                                    |
+| `CUSTODY_AGENT`       | Check the bridge’s redacted service status and current handle authorization.                                |
+| `CUSTODY_RESPONSE`    | Check protocol version, response encoding, and the expected result size.                                    |
+| `CUSTODY_ATTESTATION` | Verify the enrolled device and firmware, attestation key, and receipt binding before using the agent again. |
+
 The automated bridge lives under `tests/fixtures/`. It generates separate software keys for each role and its test attestation identity. The receipt authenticates claims from the enrolled attestation authority. Production enrollment still requires independently appraised manufacturer and operator evidence for the hardware model, actual firmware, key origin and non-exportability, approved algorithm and service mode, principal isolation, restore behavior and validation identifiers. Review the verification result during device replacement or firmware updates and coordinate the rollover of the pinned attestation policy. [Remote attestation evidence and freshness](https://www.rfc-editor.org/rfc/rfc9334.html#section-10.2)
 
 ## Reproduction

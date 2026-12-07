@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { lstatSync } from "node:fs";
 import { dirname, isAbsolute } from "node:path";
@@ -55,6 +55,86 @@ export type {
   ManagedCustodyRequest,
   ManagedCustodyTrust,
 } from "./managed-custody-evidence.js";
+
+export type ManagedCustodyErrorCode =
+  | "CUSTODY_SOCKET"
+  | "CUSTODY_TIMEOUT"
+  | "CUSTODY_TRANSPORT"
+  | "CUSTODY_AGENT"
+  | "CUSTODY_RESPONSE"
+  | "CUSTODY_ATTESTATION";
+
+/** Local diagnostic for a failed managed-custody operation. */
+export class ManagedCustodyError extends Error {
+  override readonly name = "ManagedCustodyError";
+
+  constructor(readonly code: ManagedCustodyErrorCode) {
+    super(`Managed custody unavailable or invalid result (${code})`);
+  }
+}
+
+function trustedCustodySocket(socket: string, serviceUid?: number): boolean {
+  try {
+    const path = lstatSync(socket);
+    const parent = lstatSync(dirname(socket));
+    const trustedOwner = (uid: number) => uid === 0 || uid === serviceUid;
+    return (
+      path.isSocket() &&
+      parent.isDirectory() &&
+      trustedOwner(path.uid) &&
+      trustedOwner(parent.uid) &&
+      (parent.mode & 0o022) === 0
+    );
+  } catch {
+    return false;
+  }
+}
+
+function callCustodyAgent(
+  socket: string,
+  serviceUid: number | undefined,
+  request: ManagedCustodyRequest,
+): string {
+  if (!trustedCustodySocket(socket, serviceUid))
+    throw new ManagedCustodyError("CUSTODY_SOCKET");
+  const { status, error, stdout } = spawnSync(
+    "curl",
+    [
+      "--disable",
+      "--silent",
+      "--fail",
+      "--noproxy",
+      "*",
+      "--max-time",
+      "8",
+      "--max-filesize",
+      "32768",
+      "--unix-socket",
+      socket,
+      "--header",
+      "Content-Type: application/json",
+      "--data-binary",
+      "@-",
+      "http://localhost/v2/operation",
+    ],
+    {
+      input: JSON.stringify(request),
+      encoding: "utf8",
+      timeout: 9000,
+      maxBuffer: 32768,
+      stdio: ["pipe", "pipe", "pipe"],
+    },
+  );
+  // Discard raw process errors and child output on failure.
+  const errno = error && "code" in error ? error.code : undefined;
+  if (status === 28 || errno === "ETIMEDOUT")
+    throw new ManagedCustodyError("CUSTODY_TIMEOUT");
+  if (status === 22) throw new ManagedCustodyError("CUSTODY_AGENT");
+  if (status === 63 || errno === "ENOBUFS")
+    throw new ManagedCustodyError("CUSTODY_RESPONSE");
+  if (error || status !== 0) throw new ManagedCustodyError("CUSTODY_TRANSPORT");
+  return stdout;
+}
 
 /** The socket belongs to the bank's authenticated local managed-custody agent.
  * Operations carry opaque handles. The bridge must enforce its OS principal's
@@ -122,85 +202,45 @@ export class ManagedBankProvider implements StagingProvider {
       bytes,
       randomBytes(32).toString("hex"),
     );
+    const raw = callCustodyAgent(this.socket, this.serviceUid, request);
+    let reply: {
+      result?: unknown;
+      attestation?: {
+        deviceId?: unknown;
+        firmware?: unknown;
+        signature?: unknown;
+      };
+    } | null;
     try {
-      const path = lstatSync(this.socket),
-        parent = lstatSync(dirname(this.socket));
-      const trustedOwner = (uid: number) =>
-        uid === 0 || uid === this.serviceUid;
-      if (
-        !path.isSocket() ||
-        !parent.isDirectory() ||
-        !trustedOwner(path.uid) ||
-        !trustedOwner(parent.uid) ||
-        (parent.mode & 0o022) !== 0
-      )
-        throw new Error("Custody socket required");
-      const raw = execFileSync(
-        "curl",
-        [
-          "--disable",
-          "--silent",
-          "--fail",
-          "--noproxy",
-          "*",
-          "--max-time",
-          "8",
-          "--max-filesize",
-          "32768",
-          "--unix-socket",
-          this.socket,
-          "--header",
-          "Content-Type: application/json",
-          "--data-binary",
-          "@-",
-          "http://localhost/v2/operation",
-        ],
-        {
-          input: JSON.stringify(request),
-          encoding: "utf8",
-          timeout: 9000,
-          maxBuffer: 32768,
-          stdio: ["pipe", "pipe", "pipe"],
-        },
-      );
-      const reply = JSON.parse(raw) as {
-        result?: unknown;
-        attestation?: {
-          deviceId?: unknown;
-          firmware?: unknown;
-          signature?: unknown;
-        };
-      };
-      const proof = reply.attestation;
-      if (
-        typeof reply.result !== "string" ||
-        proof?.deviceId !== this.#trust.deviceId ||
-        proof.firmware !== this.#trust.firmware ||
-        typeof proof.signature !== "string"
-      )
-        throw new Error("Missing or unapproved custody evidence");
-      const result = Buffer.from(reply.result, "base64");
-      if (
-        result.length !== size ||
-        result.toString("base64") !== reply.result ||
-        !verifyManagedCustodyReceipt(
-          this.#trust,
-          request,
-          result,
-          proof.signature,
-        )
-      )
-        throw new Error("Invalid custody result or operation receipt");
-      return {
-        result,
-        receipt: {
-          nonce: request.attestationNonce,
-          signature: proof.signature,
-        },
-      };
+      reply = JSON.parse(raw) as typeof reply;
     } catch {
-      throw new Error("Managed custody unavailable or invalid result");
+      throw new ManagedCustodyError("CUSTODY_RESPONSE");
     }
+    if (typeof reply?.result !== "string")
+      throw new ManagedCustodyError("CUSTODY_RESPONSE");
+    const result = Buffer.from(reply.result, "base64");
+    if (result.length !== size || result.toString("base64") !== reply.result)
+      throw new ManagedCustodyError("CUSTODY_RESPONSE");
+    const proof = reply.attestation;
+    if (
+      proof?.deviceId !== this.#trust.deviceId ||
+      proof.firmware !== this.#trust.firmware ||
+      typeof proof.signature !== "string" ||
+      !verifyManagedCustodyReceipt(
+        this.#trust,
+        request,
+        result,
+        proof.signature,
+      )
+    )
+      throw new ManagedCustodyError("CUSTODY_ATTESTATION");
+    return {
+      result,
+      receipt: {
+        nonce: request.attestationNonce,
+        signature: proof.signature,
+      },
+    };
   }
   sign(purpose: StagingSigningPurpose, handle: string, bytes: Uint8Array) {
     return this.operation(

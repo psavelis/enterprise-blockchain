@@ -118,6 +118,12 @@ for (const [subject, purposes] of Object.entries(subjects)) {
           (!selectedFault.purpose || selectedFault.purpose === key.purpose)
             ? selectedFault.kind
             : undefined;
+        if (kind === "timeout") return;
+        if (kind === "rejected" || kind === "malformed") {
+          res.writeHead(kind === "rejected" ? 503 : 200);
+          res.end("Synthetic custody diagnostic");
+          return;
+        }
         if (kind === "replay") {
           if (!previous) throw new Error();
           res.end(JSON.stringify(previous));

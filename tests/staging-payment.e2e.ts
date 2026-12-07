@@ -32,6 +32,7 @@ import {
   rekeyCnsaPaymentArchive,
   createStagingEnvelope,
   ManagedBankProvider,
+  ManagedCustodyError,
   receiveStagingEnvelope,
   signStagingApproval,
   StagingStore,
@@ -40,6 +41,21 @@ import {
 import { runStagingPayment } from "../examples/quantum-safe-payment/staging.js";
 import type { StrictPaymentHop as PaymentHop } from "../packages/enterprise-blockchain/src/integrations/shared/payment-transport.js";
 const run = promisify(execFile);
+
+function custodyFailure(
+  code: InstanceType<typeof ManagedCustodyError>["code"],
+) {
+  return (error: unknown) => {
+    assert.ok(error instanceof ManagedCustodyError);
+    assert.equal(error.code, code);
+    assert.equal(
+      error.message,
+      `Managed custody unavailable or invalid result (${code})`,
+    );
+    assert.equal("cause" in error, false);
+    return true;
+  };
+}
 
 type PaymentHops = Record<
   "sender" | "ingressInbound" | "ingressOutbound" | "receiver",
@@ -182,23 +198,35 @@ test("receiver handoff refuses an unadmitted or superseded writer", async () => 
   }
 });
 
-test("the SDK refuses missing, replayed or mismatched custody evidence before settlement", async () => {
+test("the SDK reports safe custody diagnostics and refuses unverifiable results before settlement", async () => {
   const directory = mkdtempSync(join(tmpdir(), "pay-attest-"));
   const fx = await testCustody(directory);
   try {
     const risk = fx.provider("risk");
     const approve = () => signStagingApproval(fx.store, risk, fx.instruction);
     assert.equal(approve().subject, "risk");
-    for (const fault of ["missing", "revision", "replay"] as const) {
+    for (const [fault, code] of [
+      ["missing", "CUSTODY_ATTESTATION"],
+      ["revision", "CUSTODY_ATTESTATION"],
+      ["replay", "CUSTODY_ATTESTATION"],
+      ["malformed", "CUSTODY_RESPONSE"],
+      ["rejected", "CUSTODY_AGENT"],
+    ] as const) {
       await fx.fault("risk", fault);
-      assert.throws(
-        approve,
-        /Managed custody unavailable or invalid result/,
-        fault,
-      );
+      assert.throws(approve, custodyFailure(code), fault);
     }
     await fx.fault("risk");
     const trust = fx.custodyTrust("risk");
+    const missingSocket = new ManagedBankProvider(
+      "risk",
+      join(directory, "unavailable.sock"),
+      () => fx.store.directory(),
+      trust,
+    );
+    assert.throws(
+      () => signStagingApproval(fx.store, missingSocket, fx.instruction),
+      custodyFailure("CUSTODY_SOCKET"),
+    );
     const sameKey = new ManagedBankProvider(
       "risk",
       join(directory, "risk.sock"),
@@ -237,7 +265,7 @@ test("the SDK refuses missing, replayed or mismatched custody evidence before se
     const receive = () =>
       receiveStagingEnvelope(fx.store, receiver, "sender", envelope);
     await fx.fault("receiver", "result");
-    assert.throws(receive, /Managed custody unavailable or invalid result/);
+    assert.throws(receive, custodyFailure("CUSTODY_ATTESTATION"));
     assert.equal(fx.store.balance("eur-clearing"), 0);
     await fx.fault("receiver");
     const original = receive();
@@ -376,10 +404,15 @@ test("the SDK authenticates the receiving bank's settlement receipt and preserve
     const receive = () =>
       receiveStagingEnvelope(fx.store, receiver, "sender", envelope);
 
-    await fx.fault("receiver", "missing", "settlement-receipt");
-    assert.throws(receive, /Managed custody unavailable or invalid result/);
-    assert.equal(fx.store.balance("sender"), 100000);
-    assert.equal(fx.store.balance(instruction.beneficiary), 0);
+    for (const [fault, code] of [
+      ["missing", "CUSTODY_ATTESTATION"],
+      ["timeout", "CUSTODY_TIMEOUT"],
+    ] as const) {
+      await fx.fault("receiver", fault, "settlement-receipt");
+      assert.throws(receive, custodyFailure(code), fault);
+      assert.equal(fx.store.balance("sender"), 100000);
+      assert.equal(fx.store.balance(instruction.beneficiary), 0);
+    }
     await fx.fault("receiver");
 
     const trusted = fx.store.directory();
