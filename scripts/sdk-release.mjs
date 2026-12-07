@@ -43,7 +43,6 @@ const registry = "https://registry.npmjs.org";
 const registryPackage = registry + "/" + encodeURIComponent(packageName);
 const candidateTag = "release-candidate";
 const sdkWorkspace = "packages/enterprise-blockchain";
-const providerName = "@noble/post-quantum";
 const providerInventoryFile = "dist/sdk-provider-integrity.json";
 const sha384 = (bytes) => createHash("sha384").update(bytes).digest("hex");
 const sha512Integrity = (bytes) =>
@@ -488,21 +487,28 @@ function collectProviderInventory(buildRevision) {
   }
 
   try {
-    const entrypoint = collect(sdkWorkspace, providerName);
-    assert.equal(
-      metadata.dependencies[providerName],
-      packages[entrypoint].version,
-      "The SDK must declare the locked cryptographic provider version",
+    const dependencies = metadata.dependencies ?? {};
+    const entrypoints = Object.fromEntries(
+      Object.keys(dependencies)
+        .sort()
+        .map((name) => {
+          const entrypoint = collect(sdkWorkspace, name);
+          assert.equal(
+            dependencies[name],
+            packages[entrypoint].version,
+            "The SDK must declare the locked runtime dependency version: " +
+              name,
+          );
+          return [name, entrypoint];
+        }),
     );
-    return { version: 1, entrypoint, packages };
+    return { version: 2, entrypoints, packages };
   } finally {
     rmSync(scratch, { recursive: true, force: true });
   }
 }
 
 function verifyProviders(cwd, sdk, inventory) {
-  assert.equal(inventory.version, 1, "Unsupported SDK provider inventory");
-  assert.equal(inventory.packages[inventory.entrypoint]?.name, providerName);
   const verified = new Map();
   function check(importer, id) {
     const approved = inventory.packages[id];
@@ -551,7 +557,8 @@ function verifyProviders(cwd, sdk, inventory) {
     });
     for (const child of approved.dependencies) check(location, child);
   }
-  check(sdk, inventory.entrypoint);
+  for (const entrypoint of Object.values(inventory.entrypoints))
+    check(sdk, entrypoint);
   return [...verified.values()].sort((a, b) => a.path.localeCompare(b.path));
 }
 
@@ -641,24 +648,29 @@ function installedSdkCopies(consumer, manifest, bytes) {
     const source = join(scratch, "package");
     const expected = packageFiles(source);
     const metadata = readJson(join(source, "package.json"));
-    const usesProvider = Object.hasOwn(
-      metadata.dependencies ?? {},
-      providerName,
-    );
-    if (usesProvider)
+    const dependencies = Object.entries(metadata.dependencies ?? {});
+    let inventory;
+    if (dependencies.length) {
       assert.ok(
         expected.has(providerInventoryFile),
         "Signed SDK provider inventory required",
       );
-    const inventory = usesProvider
-      ? readJson(join(source, providerInventoryFile))
-      : undefined;
-    if (inventory)
-      assert.equal(
-        inventory.packages[inventory.entrypoint]?.version,
-        metadata.dependencies[providerName],
-        "Signed provider inventory does not match the SDK dependency",
+      inventory = readJson(join(source, providerInventoryFile));
+      assert.equal(inventory.version, 2, "Unsupported SDK provider inventory");
+      assert.deepEqual(
+        Object.keys(inventory.entrypoints ?? {}).sort(),
+        dependencies.map(([name]) => name).sort(),
+        "Signed SDK provider inventory must cover all required runtime dependencies",
       );
+      for (const [name, version] of dependencies) {
+        const approved = inventory.packages[inventory.entrypoints[name]];
+        assert.ok(
+          approved?.name === name && approved.version === version,
+          "Signed provider inventory does not match the SDK dependency: " +
+            name,
+        );
+      }
+    }
     for (const installation of installations) {
       const { actual, path } = installation;
       const observed = packageFiles(actual, true);

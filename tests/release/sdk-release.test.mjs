@@ -12,7 +12,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import test from "node:test";
 import {
   anchor,
@@ -397,9 +397,11 @@ test("downstream verification checks every installed SDK copy against the approv
     'throw new Error("The verifier must not load the installed SDK");\n';
   const pq = "@noble/post-quantum";
   const hashes = "@noble/hashes";
+  const shamir = "shamir-secret-sharing";
   const mocks = new Map([
     [pq, "0.7.1"],
     [hashes, "2.4.0"],
+    [shamir, "0.0.4"],
   ]);
   const providers = Object.fromEntries(
     [...mocks].map(([name, version]) => {
@@ -436,14 +438,17 @@ test("downstream verification checks every installed SDK copy against the approv
       name: packageName,
       version,
       main: "./index.js",
-      dependencies: { [pq]: mocks.get(pq) },
+      dependencies: { [pq]: mocks.get(pq), [shamir]: mocks.get(shamir) },
     }),
   );
   mkdirSync(join(source, "dist"));
-  writeFileSync(
-    join(source, "dist", "sdk-provider-integrity.json"),
-    JSON.stringify({ version: 1, entrypoint: pq, packages: providers }),
-  );
+  const inventoryPath = join(source, "dist", "sdk-provider-integrity.json");
+  const inventory = {
+    version: 2,
+    entrypoints: { [pq]: pq, [shamir]: shamir },
+    packages: providers,
+  };
+  writeFileSync(inventoryPath, JSON.stringify(inventory));
   execFileSync("tar", ["-czf", archive, "package"], { cwd: scratch });
   const bytes = readFileSync(archive);
   const sha384 = createHash("sha384").update(bytes).digest("hex");
@@ -490,6 +495,10 @@ test("downstream verification checks every installed SDK copy against the approv
   };
   putProvider(join(modules, pq), pq);
   putProvider(join(modules, hashes), hashes);
+  const installedShamir = join(modules, shamir);
+  const nestedShamir = join(wrapper, "node_modules", shamir);
+  putProvider(installedShamir, shamir);
+  putProvider(nestedShamir, shamir);
   const nested = join(wrapper, "node_modules", pq);
   const nestedHashes = join(nested, "node_modules", hashes);
   putProvider(nested, pq);
@@ -502,6 +511,7 @@ test("downstream verification checks every installed SDK copy against the approv
   const hoisted = [
     expectedProvider("node_modules/" + hashes, hashes),
     expectedProvider("node_modules/" + pq, pq),
+    expectedProvider("node_modules/" + shamir, shamir),
   ];
   const nestedProviders = [
     expectedProvider("node_modules/example-wrapper/node_modules/" + pq, pq),
@@ -511,6 +521,10 @@ test("downstream verification checks every installed SDK copy against the approv
         "/node_modules/" +
         hashes,
       hashes,
+    ),
+    expectedProvider(
+      "node_modules/example-wrapper/node_modules/" + shamir,
+      shamir,
     ),
   ];
   const verify = () => verifyInstalledSdk(directory, policy, sha384, consumer);
@@ -576,6 +590,40 @@ test("downstream verification checks every installed SDK copy against the approv
   rmSync(join(modules, hashes), { recursive: true });
   assert.throws(verify, /Missing SDK cryptographic provider: @noble\/hashes/);
   putProvider(join(modules, hashes), hashes);
+
+  putProvider(nestedShamir, shamir, "0.0.3");
+  assert.throws(verify, /Installed SDK provider version differs.*shamir/);
+  putProvider(nestedShamir, shamir);
+  writeFileSync(join(nestedShamir, "index.js"), "// Unapproved fixture file\n");
+  assert.throws(verify, /Installed SDK provider files differ.*shamir/);
+  putProvider(nestedShamir, shamir);
+  rmSync(installedShamir, { recursive: true });
+  assert.throws(
+    verify,
+    /Missing SDK cryptographic provider: shamir-secret-sharing/,
+  );
+  putProvider(installedShamir, shamir);
+
+  const incomplete = join(scratch, "incomplete-inventory");
+  mkdirSync(incomplete);
+  const incompleteArchive = join(incomplete, basename(archive));
+  writeFileSync(
+    inventoryPath,
+    JSON.stringify({ ...inventory, entrypoints: { [pq]: pq } }),
+  );
+  execFileSync("tar", ["-czf", incompleteArchive, "package"], { cwd: scratch });
+  writeFileSync(inventoryPath, JSON.stringify(inventory));
+  const incompleteDigest = createHash("sha384")
+    .update(readFileSync(incompleteArchive))
+    .digest("hex");
+  signArtifact(incomplete, privateKey, {
+    revision: buildRevision,
+    sha384: incompleteDigest,
+  });
+  assert.throws(
+    () => verifyInstalledSdk(incomplete, policy, incompleteDigest, consumer),
+    /provider inventory must cover all required runtime dependencies/,
+  );
 
   const wrapperManifest = join(wrapper, "package.json");
   const aliasManifest = join(alias, "package.json");
