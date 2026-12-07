@@ -8,7 +8,6 @@ import {
   approveTestCrl,
   createTestPaymentHops,
 } from "../hybrid-kem-settlement/test-payment-hops.mjs";
-const sdkName = "@psavelis/enterprise-blockchain/payment-transport";
 const {
   createPaymentTransportServer,
   sendStrictPayment,
@@ -17,7 +16,7 @@ const {
   MAX_PAYMENT_BYTES,
 } =
   process.env.PAYMENT_PACKED_SDK === "1"
-    ? await import(sdkName)
+    ? await import("@psavelis/enterprise-blockchain/payment-transport")
     : await import("../../packages/enterprise-blockchain/src/integrations/shared/payment-transport.js");
 
 // The staged payment runtime supports the hybrid commercial group. Exercise

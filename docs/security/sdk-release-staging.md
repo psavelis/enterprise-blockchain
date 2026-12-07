@@ -85,7 +85,51 @@ The check scans the application's installed npm tree on disk, including nested d
 
 The JSON receipt records the Git revision, package SHA-384, npm SHA-512 integrity, relative installation paths and file counts. The receipt’s `providers` list includes the resolved paths and versions, approved archive integrities and installed file digests of the required runtime packages for each SDK copy. Save the receipt with the application lockfile, immutable image digest, enabled SDK profile and synthetic acceptance results. A changed, missing or additional file in an SDK copy blocks the receipt. A linked SDK package or a dependency resolved outside the supplied application directory also blocks the receipt. The check is offline and reads the application tree without executing its dependencies.
 
-Use the dependency-manager or bundler's build evidence for SDKs embedded in bundles or installed without an npm-compatible tree. Run verification separately in each application image or workspace used for settlement. An application that intentionally removed the SDK should provide removal evidence with its own build and test results.
+Run verification separately in each application image or workspace used for settlement. An application that intentionally removed the SDK should provide removal evidence with its own build and test results.
+
+## Verify a bundled application
+
+Keep the installed SDK receipt from the same immutable application source and dependency tree used to build the bundle. Verify the signed SDK with independently provisioned trust, then verify the installed copies before bundling. Record the application commit, lockfile digest, build options, and exact bundler and Node versions. Perform installation and bundling in a trusted build environment with the reviewed dependency tree fixed between verification and build.
+
+Collect the bundler's machine-readable input and output metadata. Confirm that contributing SDK files and their runtime providers resolve to the approved installation paths. Account for external modules in the runtime image and check any dynamically loaded dependencies with that image's installed SDK and provider evidence. A package installed in the build tree may contribute no files to an individual bundle. esbuild records contributing bytes and declared external imports in its [metafile](https://esbuild.github.io/api/#metafile).
+
+Record SHA-384 for the bundle, all runtime chunks and assets, and the build metadata. Bind these digests and the SDK receipt to the application release through its approved signing or build attestation process. Verify the release record against the immutable deployment image or artifacts before enabling settlement. Use a second clean build with the same inputs to check reproduction where the build is deterministic. Exercise the enabled SDK profile from the deployed artifact in an authorized environment.
+
+### Rehearse with the Node fixture
+
+This fixture bundles the installed SDK's transport and MPC entry points. It uses synthetic loopback certificate tests and cross-provider vectors. Use Node 24.18.0 and the esbuild version from the approved SDK checkout's lockfile. Run the checkout's locked dependency installation first. Set `APP_ROOT` to a new absolute path and `SDK_CHECKOUT` and `SDK_ARTIFACT` to absolute paths. Supply `SDK_RELEASE_POLICY` and `SDK_STAGED_SHA384` through the independent verification channel.
+
+```sh
+node "$SDK_CHECKOUT/scripts/sdk-release.mjs" install "$SDK_ARTIFACT" "$APP_ROOT"
+git -C "$SDK_CHECKOUT" archive HEAD -- \
+  examples/quantum-safe-payment/bundled-consumer-check.mjs \
+  examples/quantum-safe-payment/staging-transport-check.mjs \
+  examples/hybrid-kem-settlement/test-payment-hops.mjs \
+  examples/hybrid-kem-settlement/test-certificate-authority.mjs \
+  examples/kyber-kem-key-exchange/consumer-check.mjs | tar -xf - -C "$APP_ROOT"
+
+cd "$APP_ROOT"
+mkdir evidence
+node "$SDK_CHECKOUT/scripts/sdk-release.mjs" verify-installed "$SDK_ARTIFACT" "$PWD" \
+  > evidence/sdk-install.json
+"$SDK_CHECKOUT/node_modules/.bin/esbuild" \
+  examples/quantum-safe-payment/bundled-consumer-check.mjs \
+  --bundle --platform=node --format=esm --target=node24 \
+  '--define:process.env.PAYMENT_PACKED_SDK="1"' \
+  --outfile=bundle.mjs --metafile=evidence/build-meta.json
+openssl dgst -sha384 bundle.mjs package-lock.json evidence/build-meta.json \
+  > evidence/build-digests.txt
+
+runtime=$(mktemp -d)
+cp bundle.mjs package-lock.json "$runtime/"
+(
+  cd "$runtime"
+  unset NODE_PATH NODE_OPTIONS
+  node bundle.mjs > "$APP_ROOT/evidence/runtime.log"
+)
+```
+
+The fixture uses its adjacent lockfile to report package versions. Retain the verified SDK receipt, metafile, test log and bundle digests with the application evidence. The strict TLS profile is selected at runtime by the enrolled transport settings and exercised against disposable identities.
 
 ## Run the hosted path
 
