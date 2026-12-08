@@ -4,92 +4,212 @@ on:
   workflow_dispatch:
     inputs:
       dry_run:
-        description: "Verify staging and simulate promotion"
+        description: "Prepare a signing request or rehearse a signed release"
         type: boolean
         default: true
+      request_run_id:
+        description: "Successful Publish Library run that prepared the exact archive"
+        type: string
+        required: false
+      release_signature:
+        description: "Detached operator ML-DSA-87 signature in Base64"
+        type: string
+        required: false
 
 permissions:
   contents: read
 
+concurrency:
+  group: enterprise-blockchain-sdk-release
+  cancel-in-progress: false
+
 jobs:
-  build:
+  preflight:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: "24.18.0"
+      - name: Check the release request inputs
+        env:
+          SDK_REQUEST_RUN_ID: ${{ inputs.request_run_id }}
+          SDK_RELEASE_SIGNATURE_BASE64: ${{ inputs.release_signature }}
+          SDK_DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          if [[ -z "$SDK_REQUEST_RUN_ID" && -z "$SDK_RELEASE_SIGNATURE_BASE64" && "$SDK_DRY_RUN" == true ]]; then
+            exit 0
+          fi
+          if [[ "$SDK_REQUEST_RUN_ID" =~ ^[1-9][0-9]*$ && -n "$SDK_RELEASE_SIGNATURE_BASE64" ]]; then
+            exit 0
+          fi
+          echo "Supply both the signing-request run ID and the detached signature, or use an empty dry run." >&2
+          exit 1
+      - name: Verify the protected SDK release path
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          node scripts/sdk-release-approvals.mjs > "$RUNNER_TEMP/sdk-release-approvals.json"
+          cat "$RUNNER_TEMP/sdk-release-approvals.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: sdk-release-approvals
+          path: ${{ runner.temp }}/sdk-release-approvals.json
+          if-no-files-found: error
+
+  build:
+    needs: preflight
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
     outputs:
       revision: ${{ steps.pack.outputs.revision }}
       sha384: ${{ steps.pack.outputs.sha384 }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: "24.18.0"
           cache: npm
-      - run: npm ci
-      - run: npm run verify
-      - run: node --test tests/release/sdk-release.test.mjs
+      - name: Install the locked build dependencies
+        if: inputs.request_run_id == ''
+        run: npm ci
+      - name: Verify the source
+        if: inputs.request_run_id == ''
+        run: npm run verify
+      - name: Check release trust
+        if: inputs.request_run_id == ''
+        run: node --test tests/release/*.test.mjs
       - id: pack
+        if: inputs.request_run_id == ''
         name: Build and pack the SDK
         run: node scripts/sdk-release.mjs pack "$RUNNER_TEMP/sdk"
-      - uses: actions/upload-artifact@v4
+      - name: Verify the signing request’s workflow run
+        if: inputs.request_run_id != ''
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SDK_REQUEST_RUN_ID: ${{ inputs.request_run_id }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SDK_REQUEST_RUN_ID" |
+            jq -e --arg repo "$GITHUB_REPOSITORY" --arg sha "$GITHUB_SHA" --arg branch "$GITHUB_REF_NAME" '
+              .path == ".github/workflows/publish-library.yml" and
+              .event == "workflow_dispatch" and
+              .conclusion == "success" and
+              .head_repository.full_name == $repo and
+              .head_branch == $branch and .head_sha == $sha
+            ' >/dev/null
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        if: inputs.request_run_id != ''
         with:
-          name: sdk-unsigned
-          path: ${{ runner.temp }}/sdk/*.tgz
+          name: sdk-signing-request
+          path: ${{ runner.temp }}/sdk
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.request_run_id }}
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: sdk-release-input
+          path: ${{ runner.temp }}/sdk
           if-no-files-found: error
 
   sign:
     needs: build
     runs-on: ubuntu-latest
     environment: sdk-release-signing
+    permissions:
+      contents: read
+      actions: read
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: "24.18.0"
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          name: sdk-unsigned
+          name: sdk-release-input
           path: ${{ runner.temp }}/sdk
-      - run: node scripts/sdk-release.mjs sign "$RUNNER_TEMP/sdk"
+      - name: Recheck SDK release approvals
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/sdk-release-approvals.mjs
+      - name: Prepare the exact release manifest
+        if: inputs.request_run_id == ''
         env:
           SDK_BUILT_REVISION: ${{ needs.build.outputs.revision }}
           SDK_BUILT_SHA384: ${{ needs.build.outputs.sha384 }}
-          SDK_RELEASE_PRIVATE_KEY_PEM: ${{ secrets.SDK_RELEASE_PRIVATE_KEY_PEM }}
-      - uses: actions/upload-artifact@v4
+          SDK_RELEASE_SIGNER_SPKI: ${{ vars.SDK_RELEASE_SIGNER_SPKI }}
+        run: node scripts/sdk-release.mjs prepare-signing "$RUNNER_TEMP/sdk"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: inputs.request_run_id == ''
+        with:
+          name: sdk-signing-request
+          path: ${{ runner.temp }}/sdk
+          if-no-files-found: error
+      - name: Verify and attach the operator’s detached signature
+        if: inputs.request_run_id != ''
+        env:
+          SDK_RELEASE_SIGNER_SPKI: ${{ vars.SDK_RELEASE_SIGNER_SPKI }}
+          SDK_RELEASE_SIGNATURE_BASE64: ${{ inputs.release_signature }}
+        run: node scripts/sdk-release.mjs attach-signature "$RUNNER_TEMP/sdk"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: inputs.request_run_id != ''
         with:
           name: sdk-signed
           path: ${{ runner.temp }}/sdk
           if-no-files-found: error
 
   stage:
+    if: inputs.release_signature != ''
     needs: sign
-    runs-on: ubuntu-latest
-    container: debian:trixie-slim
+    runs-on: ubuntu-24.04
+    container: node:24.18.0-trixie@sha256:eb2c73a27cf714b4b6b030f88ab72e62192c38b7d313ea3456695b8ae03c5f3c
+    timeout-minutes: 100
+    defaults:
+      run:
+        shell: bash
     environment: sdk-staging
+    permissions:
+      contents: read
+      actions: read
     outputs:
       sha384: ${{ steps.install.outputs.sha384 }}
     steps:
-      - name: Install the staging TLS provider and runner tools
-        run: |
-          apt-get update
-          apt-get install -y --no-install-recommends ca-certificates curl git openssl xz-utils
-          openssl version -a
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v6
-        with:
-          node-version: "24.18.0"
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: sdk-signed
           path: ${{ runner.temp }}/sdk
+      - name: Build the corrected CNSA TLS runtime
+        run: bash scripts/use-cnsa-reference-node-in-ci.sh "$RUNNER_TEMP/sdk-stage-evidence"
       - name: Install the locked test harness in the source checkout
         run: |
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
-          npm ci --ignore-scripts
+          npm ci --include=dev --ignore-scripts
+      - name: Record the verification environment
+        run: |
+          runtime=$(node -p 'process.execPath')
+          expected=$(realpath "$RUNNER_TEMP/cnsa-node/node-v24.23.0/out/Release/node")
+          test "$runtime" = "$expected"
+          {
+            bash scripts/record-sdk-staging-runtime.sh
+            openssl dgst -sha384 "$runtime"
+          } > "$RUNNER_TEMP/sdk-stage-evidence/runtime.txt"
+      - name: Recheck current SDK release source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/sdk-release-approvals.mjs
       - id: install
         name: Verify the signed tarball and exercise a clean consumer
         env:
@@ -100,63 +220,125 @@ jobs:
         env:
           SDK_RELEASE_POLICY: ${{ vars.SDK_RELEASE_POLICY }}
           SDK_STAGED_SHA384: ${{ steps.install.outputs.sha384 }}
-        run: node scripts/sdk-release.mjs install "$RUNNER_TEMP/sdk" "$RUNNER_TEMP/verified-staging"
+        run: |
+          node scripts/sdk-release.mjs install "$RUNNER_TEMP/sdk" "$RUNNER_TEMP/verified-staging"
+          node scripts/sdk-release.mjs verify-installed "$RUNNER_TEMP/sdk" "$RUNNER_TEMP/verified-staging" > "$RUNNER_TEMP/sdk-stage-evidence/verified-installation.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: sdk-protected-staging-evidence
+          path: ${{ runner.temp }}/sdk-stage-evidence/
+          if-no-files-found: error
 
-  promote:
+  publish-candidate:
     needs: stage
     runs-on: ubuntu-latest
     environment: sdk-promotion
+    permissions:
+      contents: read
+      actions: read
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: "24.18.0"
           registry-url: https://registry.npmjs.org
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: sdk-signed
           path: ${{ runner.temp }}/sdk
+      - name: Recheck SDK release approvals
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/sdk-release-approvals.mjs
       - name: Reverify staging digest and simulate publication
         if: inputs.dry_run
         env:
           SDK_RELEASE_POLICY: ${{ vars.SDK_RELEASE_POLICY }}
           SDK_STAGED_SHA384: ${{ needs.stage.outputs.sha384 }}
         run: node scripts/sdk-release.mjs dry-run "$RUNNER_TEMP/sdk"
-      - name: Reverify staging digest and publish the staged tarball
+      - name: Publish the verified tarball under the release-candidate tag
         if: ${{ !inputs.dry_run }}
         env:
           SDK_RELEASE_POLICY: ${{ vars.SDK_RELEASE_POLICY }}
           SDK_STAGED_SHA384: ${{ needs.stage.outputs.sha384 }}
+          GH_TOKEN: ${{ github.token }}
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-        run: node scripts/sdk-release.mjs promote "$RUNNER_TEMP/sdk"
+        run: node scripts/sdk-release.mjs publish-candidate "$RUNNER_TEMP/sdk"
 
   verify-registry:
     if: ${{ !inputs.dry_run }}
-    needs: [stage, promote]
+    needs: [stage, publish-candidate]
     runs-on: ubuntu-latest
     environment: sdk-staging
+    permissions:
+      contents: read
+      actions: read
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: "24.18.0"
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: sdk-signed
           path: ${{ runner.temp }}/sdk
-      - name: Verify public registry bytes with staging trust
+      - name: Recheck current SDK release source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/sdk-release-approvals.mjs
+      - name: Verify public registry bytes and release-candidate with staging trust
         env:
           SDK_RELEASE_POLICY: ${{ vars.SDK_RELEASE_POLICY }}
           SDK_STAGED_SHA384: ${{ needs.stage.outputs.sha384 }}
         run: |
-          node scripts/sdk-release.mjs verify-registry "$RUNNER_TEMP/sdk" > "$RUNNER_TEMP/sdk-registry-verification.json"
+          node scripts/sdk-release.mjs verify-candidate "$RUNNER_TEMP/sdk" > "$RUNNER_TEMP/sdk-registry-verification.json"
           cat "$RUNNER_TEMP/sdk-registry-verification.json"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: sdk-registry-verification
           path: ${{ runner.temp }}/sdk-registry-verification.json
+          if-no-files-found: error
+
+  promote:
+    if: ${{ !inputs.dry_run }}
+    needs: [stage, verify-registry]
+    runs-on: ubuntu-latest
+    environment: sdk-promotion
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: "24.18.0"
+          registry-url: https://registry.npmjs.org
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: sdk-signed
+          path: ${{ runner.temp }}/sdk
+      - name: Recheck SDK release approvals
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/sdk-release-approvals.mjs
+      - name: Reverify the public candidate, advance npm latest and verify its resolution
+        env:
+          SDK_RELEASE_POLICY: ${{ vars.SDK_RELEASE_POLICY }}
+          SDK_STAGED_SHA384: ${{ needs.stage.outputs.sha384 }}
+          SDK_EXPECTED_LATEST: ${{ vars.SDK_EXPECTED_LATEST }}
+          GH_TOKEN: ${{ github.token }}
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          node scripts/sdk-release.mjs promote "$RUNNER_TEMP/sdk" > "$RUNNER_TEMP/sdk-promotion.json"
+          cat "$RUNNER_TEMP/sdk-promotion.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: sdk-promotion
+          path: ${{ runner.temp }}/sdk-promotion.json
           if-no-files-found: error

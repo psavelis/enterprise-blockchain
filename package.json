@@ -13,7 +13,7 @@
   "scripts": {
     "build:lib": "npm run build -w @psavelis/enterprise-blockchain",
     "clean:lib": "npm run clean -w @psavelis/enterprise-blockchain",
-    "publish:lib": "node scripts/sdk-release.mjs promote",
+    "publish:lib": "node scripts/sdk-release.mjs publish-candidate",
     "format": "prettier . --write --ignore-unknown",
     "format:check": "prettier . --check --ignore-unknown",
     "lint": "eslint modules examples packages scripts tests --max-warnings=0",
@@ -21,7 +21,7 @@
     "test": "NODE_ENV=test node --import tsx --test \"tests/**/*.test.ts\"",
     "test:coverage": "NODE_ENV=test c8 --reporter=text --reporter=lcov --reporter=json node --import tsx --test \"tests/**/*.test.ts\"",
     "test:e2e": "NODE_ENV=test node --import tsx --test tests/e2e-blockchain.e2e.ts",
-    "test:e2e:staging": "NODE_ENV=test node --import tsx --test tests/staging-custody.test.ts tests/staging-payment.e2e.ts",
+    "test:e2e:staging": "NODE_ENV=test node --import tsx --test tests/staging-custody.test.ts tests/staging-payment.e2e.ts tests/staging-recovery.test.ts",
     "examples": "NODE_ENV=test tsx scripts/run-all-examples.ts",
     "demo:adapters": "tsx scripts/adapter-projections-demo.ts",
     "demo:integrations": "tsx scripts/integration-clients-demo.ts",
@@ -72,7 +72,7 @@
     "@opentelemetry/semantic-conventions": "^1.40.0",
     "ethers": "^6.16.0",
     "shamir-secret-sharing": "^0.0.4",
-    "starknet": "^9.4.2"
+    "starknet": "^10.8.0"
   },
   "devDependencies": {
     "@commitlint/cli": "^20.5.0",

@@ -38,7 +38,7 @@ The TLS command requires an OpenSSL CLI with standalone MLKEM1024 and mldsa87 in
 
 The release command requires a committed integration revision. The local signer signs a SHA-384 manifest of the packed SDK and an independently configured verifier checks the detached ML-DSA-87 signature and artifact bytes before installation. It then runs the existing primitive interop checks and both payment profiles from an isolated npm consumer. Supply a new directory after `--` to retain the tarball, signed manifest and public trust material.
 
-The exercise uses synthetic data, software test keys and loopback traffic. The payment envelope uses the recipient's enrolled key for store-and-forward. Retain archived payment ciphertext only as long as required and assess the impact of subsequent loss of the recipient key separately from ephemeral TLS key establishment. Actual partner, gateway and ledger links require their own evidence.
+The exercise uses synthetic data, software test keys and loopback traffic. The payment envelope uses the recipient's enrolled key for store-and-forward. For required retention, seal the authenticated envelope with a separate archive key and an independently approved deadline. Review stored copies separately from ephemeral TLS protection. [Envelope archive procedure](../../docs/security/staging-custody.md#retain-payment-envelopes) Actual partner, gateway and ledger links require their own evidence.
 
 ## Operator staging
 

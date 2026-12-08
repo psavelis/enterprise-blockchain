@@ -1,3 +1,4 @@
+import { requireCommercialPaymentProcess } from "../../shared/payment-process-profile.js";
 import type { KeyEntry } from "../domain/entities.js";
 import type { KeyStore } from "../domain/ports.js";
 
@@ -9,6 +10,7 @@ export class InMemoryKeyStore implements KeyStore {
   }
 
   get(label: string): KeyEntry | undefined {
+    requireCommercialPaymentProcess("Software HSM key storage");
     return this.data.get(label);
   }
 

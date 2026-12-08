@@ -11,6 +11,8 @@ TypeScript SDK for post-quantum payment building blocks, MPC, HSM patterns, STAR
 npm install @psavelis/enterprise-blockchain
 ```
 
+The install command follows npm's current `latest` tag. For a pinned version, use the README shipped with that version. For strict payments, verify and install the exact archive approved for your deployment. [Signed release instructions](https://github.com/psavelis/enterprise-blockchain/blob/main/docs/security/sdk-release-staging.md)
+
 ```typescript
 import { KyberKem } from "@psavelis/enterprise-blockchain/mpc";
 
@@ -19,7 +21,7 @@ const kem = new KyberKem();
 const { publicKey, secretKey } = kem.generateKeyPair("ml-kem-768");
 const { ciphertext, sharedSecret } = kem.encapsulate(publicKey, "ml-kem-768");
 const decrypted = kem.decapsulate(ciphertext, secretKey, "ml-kem-768");
-// sharedSecret === decrypted ✓
+console.log(Buffer.from(sharedSecret).equals(decrypted)); // true
 ```
 
 ---
@@ -27,6 +29,21 @@ const decrypted = kem.decapsulate(ciphertext, secretKey, "ml-kem-768");
 ## Payment deployment
 
 The commercial payment examples use X25519 with ML-KEM-768 and ML-DSA-65. The opt-in strict staging profile uses ML-KEM-1024, ML-DSA-87, AES-256-GCM and SHA-384 with mutually authenticated TLS 1.3. Verify the signed archive from the approved revision and follow the installation and migration instructions before enabling settlement. The strict path refuses unqualified Fabric, Besu and Corda links. The Bitcoin, Solana and fiat adapters simulate settlement. [SDK migration](https://github.com/psavelis/enterprise-blockchain/blob/main/docs/security/sdk-production-readiness.md) · [Signed release instructions](https://github.com/psavelis/enterprise-blockchain/blob/main/docs/security/sdk-release-staging.md)
+
+Set `PAYMENT_PROFILE=cnsa-2.0` for strict payment processes. The process profile blocks unapproved connector I/O, built-in settlement simulations, commercial TLS listeners, legacy HSM operations, software document-key creation and recovery signing, and P2MR spending or device attestation. For the strict Node.js transport, import the client and listener from the published subpath. Each hop needs operator-provisioned ML-DSA-87 leaf and trust anchor files, a sibling private key, a signed current CRL in `crlFile` and its independently approved SHA-384 digest in `crlSha384File`. Use separately enrolled peers for both legs of a relay.
+
+```typescript
+import {
+  startStrictPaymentIngress,
+  startStrictPaymentReceiver,
+  sendStrictPayment,
+  type StrictPaymentHop,
+} from "@psavelis/enterprise-blockchain/payment-transport";
+```
+
+The commercial TLS listener requires the `X25519MLKEM768` group. Strict payment TLS requires `MLKEM1024`, `TLS_AES_256_GCM_SHA384`, native recognition of ML-DSA-87 certificates and a compatible OpenSSL CLI for certificate validation. The staged payment reference uses the corrected Node 24.23.0 build. Set each hop's `runtimeSha384` to the Node executable SHA-384 from the operator's independently approved deployment record. The receiver callback verifies application authorization and decides settlement. See the [staging transport runbook](https://github.com/psavelis/enterprise-blockchain/blob/main/docs/security/cnsa-payment-staging.md) for trust and revocation configuration.
+
+For portable staging backups, import `createEncryptedStagingBackup` and `restoreEncryptedStagingBackup` from `@psavelis/enterprise-blockchain/mpc`. Use a dedicated AES-256 key with an immutable key ID and pin the archive SHA-384 and the independently reconciled state SHA-384 through the recovery trust channel. [Backup and restore runbook](https://github.com/psavelis/enterprise-blockchain/blob/main/docs/security/staging-custody.md#checked-backup-and-restore)
 
 ## Industry Use Cases
 
@@ -51,7 +68,7 @@ const { ciphertext, sharedSecret: clientKey } = kem.encapsulate(
 const serverKey = kem.decapsulate(ciphertext, server.secretKey, "ml-kem-768");
 
 // Both parties now have identical 32-byte keys for AES-256-GCM
-console.log(clientKey.equals(serverKey)); // true
+console.log(Buffer.from(clientKey).equals(serverKey)); // true
 ```
 
 ---
@@ -67,12 +84,15 @@ const signer = new MlDsaSigner();
 const { publicKey, secretKey } = signer.generateKeyPair("ml-dsa-65");
 
 // Sign a transaction payload
-const payload = JSON.stringify({
-  from: "alice",
-  to: "bob",
-  amount: "1000000",
-  timestamp: Date.now(),
-});
+const payload = Buffer.from(
+  JSON.stringify({
+    from: "alice",
+    to: "bob",
+    amount: "1000000",
+    timestamp: Date.now(),
+  }),
+  "utf8",
+);
 
 const { signature } = signer.sign(payload, secretKey, "ml-dsa-65");
 
@@ -140,37 +160,38 @@ console.log(reconstructed === masterKey); // true
 
 ---
 
-### 5. MPC Confidential Computation
+### 5. MPC additive share reconstruction
 
-**Use case:** Joint risk analysis, sealed-bid auctions — compute on combined data without revealing inputs.
+**Use case:** Reconstruct per-bank additive shares and combine the results in a local joint risk analysis demo.
 
 ```typescript
 import { MPCEngine } from "@psavelis/enterprise-blockchain/mpc";
 
 const mpc = new MPCEngine();
 
-// Three banks want to compute total market exposure without revealing individual positions
-["bank-a", "bank-b", "bank-c"].forEach((id) =>
+const parties = ["bank-a", "bank-b", "bank-c"];
+parties.forEach((id) =>
   mpc.registerParty({ id, name: id, endpoint: `https://${id}.example.com` }),
 );
 
-// Each bank splits their exposure into additive shares
+// Each bank's synthetic exposure has its own reconstruction round.
 const exposures = {
   "bank-a": 50_000_000,
   "bank-b": 75_000_000,
   "bank-c": 25_000_000,
 };
-const computationId = "market-exposure-q1-2026";
 
+let total = 0;
 for (const [bankId, exposure] of Object.entries(exposures)) {
-  const shares = mpc.splitSecret(exposure, ["bank-a", "bank-b", "bank-c"]);
-  const myShare = shares.find((s) => s.partyId === bankId)!;
-  mpc.submitShare(computationId, myShare);
+  const roundId = "exposure-" + bankId;
+  for (const share of mpc.splitSecret(exposure, parties)) {
+    mpc.submitShare(roundId, share);
+  }
+  total += mpc.compute(roundId, "sum").aggregate;
+  mpc.releaseComputation(roundId);
 }
 
-// Aggregate reveals total (150M) without exposing individual positions
-const result = mpc.compute(computationId, "sum");
-console.log("Total market exposure:", result.aggregate); // 150,000,000
+console.log("Total market exposure:", total); // 150,000,000
 ```
 
 ---
@@ -222,7 +243,7 @@ const hsm = new HsmClient();
 hsm.initialize({ slotId: "slot-1", label: "signing-hsm" });
 
 // Generate signing key pair (EC P-256)
-const { keyLabel, publicKeyPem } = hsm.generateKeyPair("tx-signing-key");
+const { keyLabel } = hsm.generateKeyPair("tx-signing-key");
 
 // Sign a transaction
 const transaction = {
@@ -234,10 +255,7 @@ const transaction = {
   chainId: 1,
 };
 
-const { signature, digestHex } = hsm.sign(
-  keyLabel,
-  JSON.stringify(transaction),
-);
+const { signature } = hsm.sign(keyLabel, JSON.stringify(transaction));
 
 // Verify signature (typically done by blockchain nodes)
 const isValid = hsm.verify(keyLabel, JSON.stringify(transaction), signature);
@@ -294,52 +312,73 @@ console.log(tx.transaction.txId);
 
 ---
 
-### 9. Quantum-Safe Bitcoin (Pay-to-Merkle-Root)
+### 9. Local Pay-to-Merkle-Root policy
 
-**Use case:** Bitcoin outputs that resist quantum attacks by hiding public keys until spend time.
+**Use case:** Verify a spend against a synthetic output using the commercial-profile ML-DSA-65 policy.
 
 ```typescript
+import { MlDsaSigner } from "@psavelis/enterprise-blockchain/mpc";
 import {
+  buildSpendProof,
+  createMultisigLeaf,
   createP2MROutput,
   createSingleSigLeaf,
   createTimelockLeaf,
-  createMultisigLeaf,
-  buildSpendProof,
+  encodeSpendMessage,
+  hashPublicKey,
+  interpretScript,
+  P2MROutputStore,
   verifySpendProofStructure,
 } from "@psavelis/enterprise-blockchain/p2mr";
 
-// Create a quantum-safe output with multiple spending paths
-const primaryKeyHash = "a1b2c3d4..."; // SHA-256 of primary public key
-const backupKeyHash = "e5f6a7b8..."; // SHA-256 of backup public key
-const boardKeyHashes = ["k1...", "k2...", "k3..."]; // 2-of-3 multisig
-
+const signer = new MlDsaSigner();
+const primary = signer.generateKeyPair("ml-dsa-65");
+const backup = signer.generateKeyPair("ml-dsa-65");
+const board = Array.from({ length: 3 }, () =>
+  signer.generateKeyPair("ml-dsa-65"),
+);
 const { output, tree } = createP2MROutput({
   leaves: [
-    createSingleSigLeaf(primaryKeyHash), // Path 0: Primary key
-    createTimelockLeaf(backupKeyHash, 1893456000), // Path 1: Backup after 2030-01-01
-    createMultisigLeaf(boardKeyHashes, 2), // Path 2: 2-of-3 board approval
+    createSingleSigLeaf(hashPublicKey(primary.publicKey)),
+    createTimelockLeaf(
+      hashPublicKey(backup.publicKey),
+      Date.now() + 86_400_000,
+    ),
+    createMultisigLeaf(
+      board.map((key) => hashPublicKey(key.publicKey)),
+      2,
+    ),
   ],
-  value: 100_000_000n, // 1 BTC in satoshis
+  value: 100_000_000n,
 });
 
-// Only merkleRoot is stored on-chain (no public keys exposed!)
-console.log("Output ID:", output.outputId);
-console.log("Merkle root:", output.merkleRoot);
-
-// Later, spend via primary key (path 0)
+const store = new P2MROutputStore();
+store.add(output);
+const message = encodeSpendMessage({
+  domain: "31".repeat(32),
+  outputId: output.outputId,
+  merkleRoot: output.merkleRoot,
+  leafHash: tree.leafHashes[0]!,
+  recipient: "12".repeat(20),
+  value: output.value,
+});
+const { signature } = signer.sign(message, primary.secretKey, "ml-dsa-65");
 const proof = buildSpendProof({
   outputId: output.outputId,
   tree,
   leafIndex: 0,
-  witness: {
-    publicKeys: [primaryPublicKey],
-    signatures: [signature], // ML-DSA-65 signature
-  },
+  witness: { publicKeys: [primary.publicKey], signatures: [signature] },
 });
-
-// Verify proof structure before broadcasting
-const verification = verifySpendProofStructure(proof, output);
-console.log("Valid spend proof:", verification.valid); // true
+const structure = verifySpendProofStructure(proof, output);
+const authorization = interpretScript({
+  leaf: proof.revealedLeaf,
+  witness: proof.witness,
+  message,
+});
+if (!structure.valid || !authorization.valid)
+  throw new Error("Local spend verification failed");
+store.markSpent(output.outputId);
+console.log("Verified spend recorded in the local output store");
 ```
 
 ---
@@ -350,14 +389,18 @@ console.log("Valid spend proof:", verification.valid); // true
 | ------------------------------------------------------ | ----------------------------------------------------- |
 | `@psavelis/enterprise-blockchain/mpc`                  | ML-KEM, ML-DSA, Hybrid KEM, Shamir SSS, MPC Engine    |
 | `@psavelis/enterprise-blockchain/hsm`                  | PKCS#11 HSM simulator, envelope encryption, signing   |
-| `@psavelis/enterprise-blockchain/p2mr`                 | Pay-to-Merkle-Root quantum-safe Bitcoin outputs       |
+| `@psavelis/enterprise-blockchain/p2mr`                 | Local Pay-to-Merkle-Root policy examples              |
 | `@psavelis/enterprise-blockchain/stark-settlement`     | 3-tier STARK proof aggregation, multi-rail settlement |
 | `@psavelis/enterprise-blockchain/credentialing`        | Clinical credential verification (healthcare)         |
 | `@psavelis/enterprise-blockchain/privacy`              | Selective disclosure ledger (finance)                 |
 | `@psavelis/enterprise-blockchain/traceability`         | Supply-chain traceability (food/pharma)               |
 | `@psavelis/enterprise-blockchain/aid-settlement`       | Aid voucher reconciliation (humanitarian)             |
 | `@psavelis/enterprise-blockchain/protocols`            | Fabric/Besu/Corda adapter interfaces                  |
-| `@psavelis/enterprise-blockchain/integrations`         | SDK clients with circuit breaker patterns             |
+| `@psavelis/enterprise-blockchain/integrations`         | Combined Fabric, Besu and Corda clients               |
+| `@psavelis/enterprise-blockchain/integrations/fabric`  | Fabric Gateway client                                 |
+| `@psavelis/enterprise-blockchain/integrations/besu`    | Besu JSON-RPC client                                  |
+| `@psavelis/enterprise-blockchain/integrations/corda`   | Corda REST gateway client                             |
+| `@psavelis/enterprise-blockchain/payment-transport`    | Profile-checked TLS payment transport                 |
 | `@psavelis/enterprise-blockchain/shared`               | Utilities, crypto primitives, stores                  |
 | `@psavelis/enterprise-blockchain/shared/telemetry`     | createTracer, createMeter, withSpan helpers           |
 | `@psavelis/enterprise-blockchain/shared/telemetry-sdk` | OpenTelemetry SDK initialization                      |
@@ -405,27 +448,35 @@ Strict hexagonal architecture with clean domain/ports/adapters separation. Domai
 
 ## Peer Dependencies
 
-Protocol-specific SDKs are optional peer dependencies:
+Use the entry point for the rail your application needs. The aggregate `/integrations` entry remains available for applications that use the combined exports and install the Fabric, Besu and instrumentation peers.
 
-```bash
-# For STARK proofs (starknet.js)
-npm install starknet
+| Connector import       | Runtime peers for the connector                                             |
+| ---------------------- | --------------------------------------------------------------------------- |
+| `/integrations/fabric` | `@hyperledger/fabric-gateway`, `@grpc/grpc-js`, and the instrumentation API |
+| `/integrations/besu`   | `ethers` and the instrumentation API                                        |
+| `/integrations/corda`  | The instrumentation API                                                     |
 
-# For Besu/EVM integration
-npm install ethers
+Each connector uses `@opentelemetry/api` and `@opentelemetry/semantic-conventions` for instrumentation. Their exporter and SDK peers apply when using `/shared/telemetry-sdk`. The strict SDK profile refuses these connectors. Use a transport with deployment-specific approval before enabling a rail.
 
-# For Fabric integration
-npm install @hyperledger/fabric-gateway @grpc/grpc-js
+```sh
+# Select the connector peers for your application
+npm install @opentelemetry/api @opentelemetry/semantic-conventions
+npm install @hyperledger/fabric-gateway @grpc/grpc-js  # Fabric
+npm install ethers                                     # Besu
 
-# For observability
-npm install @opentelemetry/api @opentelemetry/sdk-node
+# Optional OTLP exporter and SDK
+npm install @opentelemetry/sdk-node @opentelemetry/sdk-metrics @opentelemetry/resources \
+  @opentelemetry/exporter-trace-otlp-http @opentelemetry/exporter-metrics-otlp-http
+
+# Optional commercial-profile Starknet fixture
+npm install 'starknet@^10.8.0'
 ```
 
 ---
 
 ## Requirements
 
-- Node.js ≥ 22.14.0 (for native crypto support)
+- Node.js ≥ 22.14.0 for the SDK modules and software cryptography. Match the TLS capabilities above when deploying payment transport.
 - TypeScript ≥ 5.0 (ESM modules)
 
 ---
@@ -445,10 +496,16 @@ Apache 2.0
 
 ## Bank keys
 
-The `/mpc` export includes `BankKeyDirectory` and `SoftwareBankKeyProvider` for signed bank key records and process-local signing and decapsulation handles. Device custody requires verification on the target hardware.
+The `/mpc` export includes `BankKeyDirectory` for signed enrollments. `SoftwareBankKeyProvider` and `encapsulateForBank` serve commercial payment flows. For strict payments, use enrolled custody through `ManagedBankProvider` or an independently approved implementation of `CnsaPaymentSender` and `CnsaPaymentReceiver`. Verify custody on the target hardware.
 
-The published `/hsm` entry point exports the in-memory HSM simulator. The optional native PKCS#11 adapter lives in the repository HSM module and supports classical operations. The PQ bank-key API is a software provider under `/mpc`.
+The published `/hsm` entry point exports the in-memory HSM simulator for the commercial profile. The repository’s optional classical PKCS#11 adapter also requires the commercial profile. The strict payment CLI uses the managed custody provider under `/mpc`, with an independently enrolled device attestation key. The provider checks the receipt and verifies signing results with the current enrolled ML-DSA-87 key. `ManagedCustodyError.code` supplies a local diagnostic when a managed operation fails. Use the [managed custody protocol](https://github.com/psavelis/enterprise-blockchain/blob/main/docs/security/staging-custody.md) for bridge setup, enrollment and diagnostic codes.
 
 ## Ledger authorization
+
+The strict payment profile refuses legacy STARK signing key generation, transaction signing and signature verification, account enrollment, transaction posting, proof dispatch and settlement outbox creation. These restrictions apply to directly constructed SDK services and signing adapters. Use ledger queries for read-only reconciliation.
+
+The Bitcoin, Solana and fiat simulators are commercial-only, including deposit subscriptions and callbacks, synthetic funding lookups and health checks.
+
+The mock and Starknet proof adapters are commercial-profile fixtures. The Starknet fixture produces commitments and checks block structure. Real Starknet proof acceptance requires a deployed and independently validated Cairo verifier.
 
 Enroll `spendingPublicKey` when creating a mirror account and sign the final `TransactionPayload` on the owner side. Pass `{payload,signature}` to `ledger.submitTransaction`. Custom persistence adapters must atomically commit authorization, both balances and the proof. See the [account-authorization example](https://github.com/psavelis/enterprise-blockchain/tree/main/examples/stark-cross-border-settlement).

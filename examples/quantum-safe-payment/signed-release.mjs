@@ -1,17 +1,18 @@
-import { generateKeyPairSync } from "node:crypto";
+import { generateKeyPairSync, sign } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import {
   anchor,
+  attachReleaseSignature,
   pack,
   packageVersion,
   revision,
-  signArtifact,
+  prepareReleaseManifest,
   stageOrPromote,
 } from "../../scripts/sdk-release.mjs";
 
-// Local dry run only. Hosted signing, staging and promotion receive different environment credentials.
+// Rehearse the detached signing handoff with a temporary local test key.
 const scratch = mkdtempSync(join(tmpdir(), "sdk-release-dry-run-"));
 const retained = process.argv[2] ? resolve(process.argv[2]) : undefined;
 try {
@@ -28,9 +29,14 @@ try {
     flag: "wx",
   });
   const built = pack(directory);
-  signArtifact(directory, privateKey, built);
-  const stagedDigest = stageOrPromote("stage", directory, policy);
-  stageOrPromote(
+  const manifest = prepareReleaseManifest(directory, publicKey, built);
+  attachReleaseSignature(
+    directory,
+    publicKey,
+    sign(null, manifest, privateKey),
+  );
+  const stagedDigest = await stageOrPromote("stage", directory, policy);
+  await stageOrPromote(
     "install",
     directory,
     policy,
@@ -43,7 +49,7 @@ try {
     process.env.npm_config_offline = "true";
     process.env.npm_config_cache = join(scratch, "simulated-registry-cache");
   }
-  stageOrPromote("dry-run", directory, policy, stagedDigest);
+  await stageOrPromote("dry-run", directory, policy, stagedDigest);
   if (retained)
     console.log(
       "Retained signed artifact and local public test policy in",

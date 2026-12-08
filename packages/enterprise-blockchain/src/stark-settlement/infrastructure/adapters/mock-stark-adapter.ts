@@ -2,9 +2,9 @@
  * Mock STARK Proof Adapter
  *
  * Simulated STARK proof generation for testing and demos.
- * Generates deterministic proofs based on input data without actual cryptography.
+ * Builds deterministic fixture proof records from hashes of the inputs.
  *
- * For production, use StarknetProofAdapter with real starknet.js.
+ * Use this adapter with synthetic commercial-profile fixtures.
  *
  * @see domain/ports.ts for StarkProofGeneratorPort interface
  */
@@ -12,6 +12,7 @@
 /* eslint-disable @typescript-eslint/require-await */
 
 import { createHash } from "node:crypto";
+import { requireCommercialPaymentProcess } from "../../../shared/payment-process-profile.js";
 
 import type {
   LedgerTransaction,
@@ -48,6 +49,7 @@ export class MockStarkAdapter implements StarkProofGeneratorPort {
     private readonly clock: ClockPort,
     config: MockStarkAdapterConfig = {},
   ) {
+    requireCommercialPaymentProcess("Simulated STARK proof adapter");
     this.config = {
       simulatedDelayMs: config.simulatedDelayMs ?? 10,
       proofSizeBytes: config.proofSizeBytes ?? 1024,
@@ -66,6 +68,7 @@ export class MockStarkAdapter implements StarkProofGeneratorPort {
     preStateRoot: string,
     postStateRoot: string,
   ): Promise<BaseProof> {
+    requireCommercialPaymentProcess("Simulated STARK proof adapter");
     await this.simulateDelay();
     this.maybeSimulateFailure("generateBaseProof");
 
@@ -100,6 +103,7 @@ export class MockStarkAdapter implements StarkProofGeneratorPort {
   }
 
   async aggregateTier1(baseProofs: readonly BaseProof[]): Promise<Tier1Proof> {
+    requireCommercialPaymentProcess("Simulated STARK proof adapter");
     if (baseProofs.length !== 128) {
       throw new Error(
         `Tier-1 aggregation requires exactly 128 base proofs, got ${baseProofs.length}`,
@@ -156,6 +160,7 @@ export class MockStarkAdapter implements StarkProofGeneratorPort {
   async aggregateTier2(
     tier1Proofs: readonly Tier1Proof[],
   ): Promise<Tier2BlockProof> {
+    requireCommercialPaymentProcess("Simulated STARK proof adapter");
     if (tier1Proofs.length !== 64) {
       throw new Error(
         `Tier-2 aggregation requires exactly 64 Tier-1 proofs, got ${tier1Proofs.length}`,
@@ -211,6 +216,7 @@ export class MockStarkAdapter implements StarkProofGeneratorPort {
   }
 
   async verifyBlockProof(blockProof: Tier2BlockProof): Promise<boolean> {
+    requireCommercialPaymentProcess("Simulated STARK proof adapter");
     await this.simulateDelay();
     this.maybeSimulateFailure("verifyBlockProof");
 
@@ -224,6 +230,7 @@ export class MockStarkAdapter implements StarkProofGeneratorPort {
   }
 
   async getVerificationKeyHash(): Promise<string> {
+    requireCommercialPaymentProcess("Simulated STARK proof adapter");
     return this.verificationKeyHash;
   }
 
@@ -300,6 +307,7 @@ export class FlexibleMockStarkAdapter implements StarkProofGeneratorPort {
   }
 
   async aggregateTier1(baseProofs: readonly BaseProof[]): Promise<Tier1Proof> {
+    requireCommercialPaymentProcess("Simulated STARK proof adapter");
     if (baseProofs.length !== this.tier1BatchSize) {
       throw new Error(
         `Tier-1 aggregation requires exactly ${this.tier1BatchSize} base proofs, got ${baseProofs.length}`,
@@ -349,6 +357,7 @@ export class FlexibleMockStarkAdapter implements StarkProofGeneratorPort {
   async aggregateTier2(
     tier1Proofs: readonly Tier1Proof[],
   ): Promise<Tier2BlockProof> {
+    requireCommercialPaymentProcess("Simulated STARK proof adapter");
     if (tier1Proofs.length !== this.tier2BatchSize) {
       throw new Error(
         `Tier-2 aggregation requires exactly ${this.tier2BatchSize} Tier-1 proofs, got ${tier1Proofs.length}`,
@@ -387,6 +396,7 @@ export class FlexibleMockStarkAdapter implements StarkProofGeneratorPort {
   }
 
   async verifyBlockProof(blockProof: Tier2BlockProof): Promise<boolean> {
+    requireCommercialPaymentProcess("Simulated STARK proof adapter");
     return (
       blockProof.finalProof.length > 0 &&
       blockProof.tier1ProofIds.length === this.tier2BatchSize &&

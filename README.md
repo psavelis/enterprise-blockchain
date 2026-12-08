@@ -9,7 +9,7 @@
 [![CI](https://github.com/psavelis/enterprise-blockchain/actions/workflows/ci.yml/badge.svg)](https://github.com/psavelis/enterprise-blockchain/actions/workflows/ci.yml)
 [![Known Vulnerabilities](https://snyk.io/test/github/psavelis/enterprise-blockchain/badge.svg)](https://snyk.io/test/github/psavelis/enterprise-blockchain)
 [![License: Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
-![Node.js](https://img.shields.io/badge/node-%3E%3D22.13.0-brightgreen)
+![Node.js](https://img.shields.io/badge/node-%3E%3D22.14.0-brightgreen)
 
 TypeScript repository for enterprise blockchain case studies, protocol mappings, and integration patterns.
 
@@ -21,7 +21,7 @@ The TypeScript SDK is published as **`@psavelis/enterprise-blockchain`**:
 npm install @psavelis/enterprise-blockchain
 ```
 
-For the strict payment profile, use a release verified from an approved revision. Review the [SDK readiness and migration guide](docs/security/sdk-production-readiness.md) and [signed release instructions](docs/security/sdk-release-staging.md) before enabling external settlement.
+The install command follows npm's current `latest` tag. This checkout shows the SDK version in [its package metadata](packages/enterprise-blockchain/package.json). Use the README shipped with your installed version to check which APIs are available. For the strict payment profile, use a release verified from an approved revision. Review the [SDK readiness and migration guide](docs/security/sdk-production-readiness.md) and [signed release instructions](docs/security/sdk-release-staging.md) before enabling external settlement.
 
 **Quick usage:**
 
@@ -42,24 +42,25 @@ import {
 const ctx = createDefaultContext();
 const ledger = new LedgerService(ctx);
 
-// HSM key management
+// In-process HSM simulator
 import { HsmClient } from "@psavelis/enterprise-blockchain/hsm";
 
 const hsm = new HsmClient();
 hsm.initialize({ slotId: "slot-1", label: "my-hsm" });
 ```
 
-**Available subpath exports:**
+**Common SDK subpaths in this checkout**
 
-| Export              | Description                                               |
-| ------------------- | --------------------------------------------------------- |
-| `/mpc`              | MPC engine, ML-KEM-768, ML-DSA-65, Hybrid KEM, Shamir SSS |
-| `/hsm`              | PKCS#11 HSM simulator, envelope encryption                |
-| `/p2mr`             | Pay-to-Merkle-Root policy examples                        |
-| `/stark-settlement` | STARK aggregation and simulated rail adapters             |
-| `/protocols`        | Fabric, Besu, Corda adapter interfaces                    |
-| `/integrations`     | SDK clients with circuit breakers                         |
-| `/shared/telemetry` | OpenTelemetry tracing and metrics                         |
+| Export               | Description                                               |
+| -------------------- | --------------------------------------------------------- |
+| `/mpc`               | MPC engine, ML-KEM-768, ML-DSA-65, Hybrid KEM, Shamir SSS |
+| `/hsm`               | PKCS#11 HSM simulator, envelope encryption                |
+| `/p2mr`              | Pay-to-Merkle-Root policy examples                        |
+| `/stark-settlement`  | STARK aggregation and simulated rail adapters             |
+| `/protocols`         | Fabric, Besu, Corda adapter interfaces                    |
+| `/integrations`      | Combined Fabric, Besu and Corda clients                   |
+| `/payment-transport` | Profile-checked TLS payment transport                     |
+| `/shared/telemetry`  | OpenTelemetry tracing and metrics                         |
 
 See [packages/enterprise-blockchain/README.md](packages/enterprise-blockchain/README.md) for full API documentation.
 
@@ -369,7 +370,7 @@ The GitHub Actions workflow (`.github/workflows/ci.yml`) runs on every push to `
 - **Demo scripts** (`npm run ci:demos`): Adapter and integration client demonstrations
 - **Integration examples** (`npm run ci:integration-examples`): Fabric Gateway, Besu ethers, Corda REST sketches
 
-CI uses Node.js 22.13.0 with `npm ci` for deterministic installs. PRs receive automated status comments summarizing suite results. The `npm run verify` command is the single source of truth—passing locally guarantees CI success.
+CI installs the lockfile with `npm ci` on Node.js 22.14.0. The staging payment workflow also exercises the installed SDK and strict transport on Node.js 24.18.0. Pull requests receive a report for the four matrix suites. `npm run verify` runs the core suite locally.
 
 ### Detailed Quality Criteria
 

@@ -75,17 +75,21 @@ export class FabricProfileFactory implements IFabricProfileFactory {
   }
 }
 
+function requireFabricTransport(profile: FabricGatewayProfile): void {
+  requireLedgerTransport(
+    profile.paymentProfile,
+    "Fabric",
+    "@grpc/grpc-js createSsl and the Fabric peer/orderer TLS stacks",
+  );
+}
+
 export class FabricConnectionFactory implements IFabricConnectionFactory {
   async createGrpcClient(profile: FabricGatewayProfile): Promise<grpc.Client> {
     return withSpan(tracer, "fabric.createGrpcClient", async (span) => {
       span.setAttribute(TelemetryAttributes.BLOCKCHAIN_PLATFORM, "fabric");
       span.setAttribute("fabric.peer_endpoint", profile.peerEndpoint);
 
-      requireLedgerTransport(
-        profile.paymentProfile,
-        "Fabric",
-        "@grpc/grpc-js createSsl and the Fabric peer/orderer TLS stacks",
-      );
+      requireFabricTransport(profile);
       const tlsRootCert = await readFile(profile.tlsCertPath);
       const credentials = grpc.credentials.createSsl(tlsRootCert);
       const options: grpc.ClientOptions = {};
@@ -101,6 +105,7 @@ export class FabricConnectionFactory implements IFabricConnectionFactory {
   }
 
   async createIdentity(profile: FabricGatewayProfile): Promise<Identity> {
+    requireFabricTransport(profile);
     return withSpan(tracer, "fabric.createIdentity", async (span) => {
       span.setAttribute("fabric.msp_id", profile.mspId);
       return {
@@ -111,6 +116,7 @@ export class FabricConnectionFactory implements IFabricConnectionFactory {
   }
 
   async createSigner(profile: FabricGatewayProfile): Promise<Signer> {
+    requireFabricTransport(profile);
     return withSpan(tracer, "fabric.createSigner", async () => {
       const privateKeyPem = await readFile(profile.privateKeyPath);
       const privateKey = createPrivateKey(privateKeyPem);
@@ -136,11 +142,7 @@ export class FabricGatewayFactory implements IFabricGatewayFactory {
         profile.chaincodeName,
       );
 
-      requireLedgerTransport(
-        profile.paymentProfile,
-        "Fabric",
-        "@grpc/grpc-js createSsl and the Fabric peer/orderer TLS stacks",
-      );
+      requireFabricTransport(profile);
       const client = await this.connectionFactory.createGrpcClient(profile);
       const identity = await this.connectionFactory.createIdentity(profile);
       const signer = await this.connectionFactory.createSigner(profile);
@@ -160,6 +162,7 @@ export class FabricGatewayFactory implements IFabricGatewayFactory {
   }
 
   getContract(gateway: Gateway, profile: FabricGatewayProfile): Contract {
+    requireFabricTransport(profile);
     const network = gateway.getNetwork(profile.channelName);
     return network.getContract(profile.chaincodeName);
   }

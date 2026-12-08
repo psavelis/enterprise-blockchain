@@ -10,6 +10,7 @@
 
 /* eslint-disable @typescript-eslint/no-unused-vars */
 
+import { requireCommercialPaymentProcess } from "../../../../shared/src/payment-process-profile.js";
 import { createHash } from "node:crypto";
 
 import { MlDsaSigner } from "../../../../mpc/src/dsa";
@@ -33,6 +34,7 @@ export class DilithiumSigningAdapter implements DilithiumSigningPort {
   }
 
   generateKeyPair(): { publicKey: Uint8Array; secretKey: Uint8Array } {
+    requireCommercialPaymentProcess("Legacy STARK signing key generation");
     const keypair = this.signer.generateKeyPair(this.params);
     return {
       publicKey: keypair.publicKey,
@@ -41,6 +43,7 @@ export class DilithiumSigningAdapter implements DilithiumSigningPort {
   }
 
   sign(message: Uint8Array, secretKey: Uint8Array): Uint8Array {
+    requireCommercialPaymentProcess("Legacy STARK signing");
     const result = this.signer.sign(message, secretKey, this.params);
     return result.signature;
   }
@@ -50,6 +53,7 @@ export class DilithiumSigningAdapter implements DilithiumSigningPort {
     signature: Uint8Array,
     publicKey: Uint8Array,
   ): boolean {
+    requireCommercialPaymentProcess("Legacy STARK signature verification");
     return this.signer.verify(message, signature, publicKey, this.params);
   }
 
@@ -65,6 +69,7 @@ export class TransactionSigningAdapter implements TransactionSigningPort {
   constructor(private readonly dilithium: DilithiumSigningPort) {}
 
   signPayload(payload: TransactionPayload, secretKey: Uint8Array): Uint8Array {
+    requireCommercialPaymentProcess("Legacy STARK transaction signing");
     const serialized = this.serializePayload(payload);
     return this.dilithium.sign(serialized, secretKey);
   }
@@ -74,6 +79,9 @@ export class TransactionSigningAdapter implements TransactionSigningPort {
     signature: Uint8Array,
     publicKey: Uint8Array,
   ): boolean {
+    requireCommercialPaymentProcess(
+      "Legacy STARK transaction signature verification",
+    );
     const serialized = this.serializePayload(payload);
     return this.dilithium.verify(serialized, signature, publicKey);
   }
@@ -107,6 +115,7 @@ export class MockDilithiumAdapter implements DilithiumSigningPort {
   private keyPairCounter = 0;
 
   generateKeyPair(): { publicKey: Uint8Array; secretKey: Uint8Array } {
+    requireCommercialPaymentProcess("Simulated STARK signing key generation");
     const id = this.keyPairCounter++;
     const publicKey = new Uint8Array(32);
     const secretKey = new Uint8Array(32);
@@ -121,6 +130,7 @@ export class MockDilithiumAdapter implements DilithiumSigningPort {
   }
 
   sign(message: Uint8Array, secretKey: Uint8Array): Uint8Array {
+    requireCommercialPaymentProcess("Simulated STARK signing");
     // Mock signature: hash of message + secretKey
     const hash = createHash("sha256");
     hash.update(message);
@@ -133,6 +143,7 @@ export class MockDilithiumAdapter implements DilithiumSigningPort {
     signature: Uint8Array,
     _publicKey: Uint8Array,
   ): boolean {
+    requireCommercialPaymentProcess("Simulated STARK signature verification");
     // Mock verification: signature must be 32 bytes
     return signature.length === 32;
   }

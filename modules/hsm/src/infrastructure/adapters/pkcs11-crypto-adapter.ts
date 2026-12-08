@@ -25,6 +25,7 @@
  * secret managers (AWS Secrets Manager, HashiCorp Vault, etc.)
  */
 
+import { requireCommercialPaymentProcess } from "../../../../shared/src/payment-process-profile.js";
 import type {
   AesKeySize,
   EcCurve,
@@ -71,6 +72,7 @@ export class Pkcs11CryptoAdapter implements HsmCryptoPort {
   // ---------------------------------------------------------------------------
 
   async initialize(config: HsmCryptoConfig): Promise<void> {
+    requireCommercialPaymentProcess("Legacy PKCS#11 adapter");
     if (config.type !== "pkcs11") {
       throw new Error("Pkcs11CryptoAdapter requires type: 'pkcs11'");
     }
@@ -85,6 +87,7 @@ export class Pkcs11CryptoAdapter implements HsmCryptoPort {
       );
     }
 
+    requireCommercialPaymentProcess("Legacy PKCS#11 adapter");
     try {
       // Load PKCS#11 library
       this.mod = this.graphene.Module.load(config.libraryPath);
@@ -556,6 +559,7 @@ export class Pkcs11CryptoAdapter implements HsmCryptoPort {
   // ---------------------------------------------------------------------------
 
   private assertInitialized(): void {
+    requireCommercialPaymentProcess("Legacy PKCS#11 adapter");
     if (!this.initialized || !this.session) {
       throw new Error("Pkcs11CryptoAdapter not initialized");
     }

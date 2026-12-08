@@ -1,13 +1,8 @@
 /**
  * StarkNet Proof Adapter
  *
- * Real STARK proof generation using starknet.js library.
- * Implements recursive proof composition for the 3-tier aggregation pipeline.
- *
- * Architecture:
- * - Base proofs: Single transaction state transition verification
- * - Tier-1: Recursive verification of 128 base proofs
- * - Tier-2: Recursive verification of 64 Tier-1 proofs → Block Proof
+ * Commercial-profile fixture using starknet.js commitment hashing.
+ * Models base, tier-1 and tier-2 records for synthetic batching checks.
  *
  * @see https://www.starknetjs.com/ for starknet.js documentation
  * @see domain/ports.ts for StarkProofGeneratorPort interface
@@ -17,6 +12,7 @@
 
 import { createHash } from "node:crypto";
 import { createRequire } from "node:module";
+import { requireCommercialPaymentProcess } from "../../../../shared/src/payment-process-profile.js";
 
 import type {
   LedgerTransaction,
@@ -31,20 +27,18 @@ import { FieldElement, STARK_PRIME } from "../../domain/value-objects";
  * Configuration for the StarkNet proof adapter.
  */
 export interface StarknetProofAdapterConfig {
-  /** Network (mainnet, goerli, sepolia) - affects verification parameters */
+  /** Network label used by this fixture. */
   network?: "mainnet" | "goerli" | "sepolia";
   /** Enable verbose logging for debugging */
   verbose?: boolean;
 }
 
 /**
- * StarkNet proof adapter using starknet.js for real proof generation.
- *
- * Note: Full recursive STARK proof generation requires Cairo contracts
- * deployed to a StarkNet network. This adapter provides the framework
- * for integration with the StarkNet ecosystem.
+ * Synthetic Starknet commitments and batching for commercial-profile tests.
+ * Use separately validated Cairo proof generation and verification for live proofs.
  */
 export class StarknetProofAdapter implements StarkProofGeneratorPort {
+  readonly proofMode = "mock" as const;
   private readonly config: Required<StarknetProofAdapterConfig>;
   private readonly verificationKeyHash: string;
   private readonly hash: typeof import("starknet").hash;
@@ -54,6 +48,7 @@ export class StarknetProofAdapter implements StarkProofGeneratorPort {
     private readonly clock: ClockPort,
     config: StarknetProofAdapterConfig = {},
   ) {
+    requireCommercialPaymentProcess("Simulated Starknet proof adapter");
     try {
       const load = createRequire(import.meta.url);
       this.hash = (load("starknet") as typeof import("starknet")).hash;
@@ -77,6 +72,7 @@ export class StarknetProofAdapter implements StarkProofGeneratorPort {
     preStateRoot: string,
     postStateRoot: string,
   ): Promise<BaseProof> {
+    requireCommercialPaymentProcess("Simulated Starknet proof adapter");
     const proofId = this.clock.uuid();
 
     // Convert transaction to Cairo-compatible field elements
@@ -86,8 +82,7 @@ export class StarknetProofAdapter implements StarkProofGeneratorPort {
       postStateRoot,
     );
 
-    // Generate STARK proof using Pedersen hash chain
-    // In production, this would invoke a Cairo program via starknet.js
+    // Simulate the base proof field with a Pedersen hash chain.
     const starkProof = this.generateStarkProof(publicInputs);
 
     if (this.config.verbose) {
@@ -107,6 +102,7 @@ export class StarknetProofAdapter implements StarkProofGeneratorPort {
   }
 
   async aggregateTier1(baseProofs: readonly BaseProof[]): Promise<Tier1Proof> {
+    requireCommercialPaymentProcess("Simulated Starknet proof adapter");
     if (baseProofs.length !== 128) {
       throw new Error(
         `Tier-1 aggregation requires exactly 128 base proofs, got ${baseProofs.length}`,
@@ -164,6 +160,7 @@ export class StarknetProofAdapter implements StarkProofGeneratorPort {
   async aggregateTier2(
     tier1Proofs: readonly Tier1Proof[],
   ): Promise<Tier2BlockProof> {
+    requireCommercialPaymentProcess("Simulated Starknet proof adapter");
     if (tier1Proofs.length !== 64) {
       throw new Error(
         `Tier-2 aggregation requires exactly 64 Tier-1 proofs, got ${tier1Proofs.length}`,
@@ -221,6 +218,7 @@ export class StarknetProofAdapter implements StarkProofGeneratorPort {
   }
 
   async verifyBlockProof(blockProof: Tier2BlockProof): Promise<boolean> {
+    requireCommercialPaymentProcess("Simulated Starknet proof adapter");
     // Verify proof structure
     if (blockProof.finalProof.length === 0) {
       return false;
@@ -252,13 +250,16 @@ export class StarknetProofAdapter implements StarkProofGeneratorPort {
     }
 
     if (this.config.verbose) {
-      console.log(`Verified block proof ${blockProof.blockProofId}`);
+      console.log(
+        `Fixture block structure accepted ${blockProof.blockProofId}`,
+      );
     }
 
     return true;
   }
 
   async getVerificationKeyHash(): Promise<string> {
+    requireCommercialPaymentProcess("Simulated Starknet proof adapter");
     return this.verificationKeyHash;
   }
 

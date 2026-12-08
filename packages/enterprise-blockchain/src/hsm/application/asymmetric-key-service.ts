@@ -1,3 +1,4 @@
+import { requireCommercialPaymentProcess } from "../../shared/payment-process-profile.js";
 import {
   createPrivateKey,
   createPublicKey,
@@ -32,6 +33,7 @@ export class AsymmetricKeyService {
   ) {}
 
   generateKeyPair(keyLabel: string): HsmKeyPair {
+    requireCommercialPaymentProcess("Legacy HSM signing");
     if (this.keyStore.has(keyLabel)) {
       throw new Error(`HSM key already exists: ${keyLabel}`);
     }
@@ -132,6 +134,7 @@ export class AsymmetricKeyService {
   }
 
   private requireAsymmetric(keyLabel: string): AsymmetricKeyEntry {
+    requireCommercialPaymentProcess("Legacy HSM signing");
     const entry = this.keyStore.get(keyLabel);
     if (!entry) {
       this.audit.record("keyLookup", keyLabel, "failed", "key not found");

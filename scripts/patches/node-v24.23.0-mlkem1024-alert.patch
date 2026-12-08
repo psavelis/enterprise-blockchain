@@ -1,0 +1,15 @@
+--- a/deps/openssl/openssl/ssl/statem/extensions_clnt.c
++++ b/deps/openssl/openssl/ssl/statem/extensions_clnt.c
+@@ -13,0 +14 @@
++#include "internal/tlsgroups.h"
+@@ -2030,0 +2032,10 @@
++        /*
++         * FIPS 203 Table 3 defines the ML-KEM-1024 ciphertext length.
++         * A peer input check failure has its own TLS alert. Preserve the
++         * provider path for valid lengths, including implicit rejection.
++         */
++        if (group_id == OSSL_TLS_GROUP_ID_mlkem1024 && ctlen != 1568) {
++            SSLfatal(s, SSL_AD_ILLEGAL_PARAMETER, SSL_R_BAD_KEY_SHARE);
++            return 0;
++        }
++

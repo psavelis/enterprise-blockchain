@@ -1,8 +1,18 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import type { Gateway } from "@hyperledger/fabric-gateway";
+import { Interface, type InterfaceAbi, type NonceManager } from "ethers";
 import { test } from "node:test";
-import { FabricConnectionFactory } from "../../modules/integrations/fabric-gateway/src/index";
-import { BesuProviderFactory } from "../../modules/integrations/besu-client/src/index";
+import {
+  FabricConnectionFactory,
+  FabricGatewayFactory,
+} from "../../modules/integrations/fabric-gateway/src/index";
+import {
+  BesuProviderFactory,
+  BesuTransactionSender,
+} from "../../modules/integrations/besu-client/src/index";
+import { BesuProviderFactory as SdkBesuProviderFactory } from "../../packages/enterprise-blockchain/src/integrations/besu-client/index";
 import {
   CordaFlowInvoker,
   CordaRequestBuilder,
@@ -90,7 +100,7 @@ test("normal CLI rejects ambiguous profiles before a payment or local ceremony",
     assert.doesNotMatch(result.stdout, /Software bank directory|One posting/);
   }
 });
-test("a process-wide strict policy also blocks directly constructed commercial clients", () => {
+test("a process-wide strict policy also blocks directly constructed commercial clients", async (t) => {
   const previous = process.env.PAYMENT_PROFILE;
   process.env.PAYMENT_PROFILE = "cnsa-2.0";
   try {
@@ -103,8 +113,56 @@ test("a process-wide strict policy also blocks directly constructed commercial c
         }),
       /strict payment connection refused/,
     );
+    const sendTransaction = t.mock.fn();
+    await assert.rejects(
+      new BesuTransactionSender().sendTransaction(
+        { sendTransaction } as unknown as NonceManager,
+        {},
+      ),
+      /strict payment connection refused/,
+    );
+    assert.equal(sendTransaction.mock.callCount(), 0);
+    const getNetwork = t.mock.fn();
+    assert.throws(
+      () =>
+        new FabricGatewayFactory(new FabricConnectionFactory()).getContract(
+          { getNetwork } as unknown as Gateway,
+          {
+            mspId: "bank",
+            channelName: "bank",
+            chaincodeName: "bank",
+            peerEndpoint: "127.0.0.1:1",
+            tlsCertPath: "unused",
+            identityCertPath: "unused",
+            privateKeyPath: "unused",
+          },
+        ),
+      /strict payment connection refused/,
+    );
+    assert.equal(getNetwork.mock.callCount(), 0);
   } finally {
     if (previous === undefined) delete process.env.PAYMENT_PROFILE;
     else process.env.PAYMENT_PROFILE = previous;
   }
+});
+
+test("the SDK Besu contract ships the full ConsortiumOrderRegistry ABI", () => {
+  const artifact = JSON.parse(
+    readFileSync(
+      new URL("../../contracts/ConsortiumOrderRegistry.json", import.meta.url),
+      "utf8",
+    ),
+  ) as { abi: InterfaceAbi };
+  const contract = new SdkBesuProviderFactory().createContract(
+    {
+      rpcUrl: "https://example.invalid",
+      chainId: 1,
+      contractAddress: "0x0000000000000000000000000000000000000001",
+    },
+    { provider: null },
+  );
+  assert.deepEqual(
+    contract.interface.format(),
+    new Interface(artifact.abi).format(),
+  );
 });

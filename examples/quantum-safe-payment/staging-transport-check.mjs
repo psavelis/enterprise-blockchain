@@ -4,35 +4,89 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer } from "node:tls";
 import { once } from "node:events";
-import { createTestPaymentHops } from "../hybrid-kem-settlement/test-payment-hops.mjs";
 import {
-  sendStagingPayment,
-  startPaymentReceiver,
-  startPaymentIngress,
+  approveTestCrl,
+  createTestPaymentHops,
+} from "../hybrid-kem-settlement/test-payment-hops.mjs";
+const {
+  createPaymentTransportServer,
+  sendStrictPayment,
+  startStrictPaymentReceiver,
+  startStrictPaymentIngress,
   MAX_PAYMENT_BYTES,
-} from "./staging-transport.ts";
+} =
+  process.env.PAYMENT_PACKED_SDK === "1"
+    ? await import("@psavelis/enterprise-blockchain/payment-transport")
+    : await import("../../packages/enterprise-blockchain/src/integrations/shared/payment-transport.js");
+
+// The staged payment runtime supports the hybrid commercial group. Exercise
+// dispatch on a listener whose TLS context was created before strict policy.
+const policy = process.env.PAYMENT_PROFILE;
+try {
+  process.env.PAYMENT_PROFILE = "commercial";
+  let admitted = 0;
+  const existing = createPaymentTransportServer(
+    { peerDnsName: "fixture.test" },
+    () => admitted++,
+  );
+  for (const configured of ["cnsa-2.0", "unknown"]) {
+    process.env.PAYMENT_PROFILE = configured;
+    let closed = 0;
+    existing.emit("secureConnection", { destroy: () => closed++ });
+    assert.equal(closed, 1);
+    assert.equal(admitted, 0);
+  }
+  console.log(
+    "Commercial TLS listener created before strict policy refused dispatch",
+  );
+} finally {
+  if (policy === undefined) delete process.env.PAYMENT_PROFILE;
+  else process.env.PAYMENT_PROFILE = policy;
+}
 
 const directory = mkdtempSync(join(tmpdir(), "payment-hop-test-"));
 const services = [];
 let posted = 0;
+let accept = true;
+const operatorDetail = "Synthetic receiver decline";
 try {
   const { sender, ingressInbound, ingressOutbound, receiver, openssl } =
     createTestPaymentHops(directory);
-  const backend = await startPaymentReceiver(receiver, async (payload) => {
-    assert.equal(payload.beneficiary, "NOVA-EUR-CLEARING-001");
-    posted++;
-    return { accepted: true };
-  });
+  const backend = await startStrictPaymentReceiver(
+    receiver,
+    async (payload) => {
+      assert.equal(payload.beneficiary, "NOVA-EUR-CLEARING-001");
+      if (!accept) throw new Error(operatorDetail);
+      posted++;
+      return { accepted: true };
+    },
+  );
   services.push(backend);
   ingressOutbound.port = backend.address().port;
-  const proxy = await startPaymentIngress(ingressInbound, ingressOutbound);
+  await assert.rejects(
+    startStrictPaymentReceiver(
+      { ...receiver, runtimeSha384: "0".repeat(96) },
+      async () =>
+        assert.fail("An unapproved Node runtime must not receive a payment"),
+    ),
+    /runtime differs from the approved Node executable/,
+  );
+  await assert.rejects(
+    sendStrictPayment({ ...sender, runtimeSha384: undefined }, {}),
+    /requires an approved Node executable SHA-384/,
+  );
+  assert.equal(posted, 0);
+  const proxy = await startStrictPaymentIngress(
+    ingressInbound,
+    ingressOutbound,
+  );
   services.push(proxy);
   sender.port = proxy.address().port;
   const payload = {
     beneficiary: "NOVA-EUR-CLEARING-001",
     message: "e".repeat(12 * 1024),
   };
-  assert.deepEqual(await sendStagingPayment(sender, payload), {
+  assert.deepEqual(await sendStrictPayment(sender, payload), {
     accepted: true,
   });
   const started = performance.now();
@@ -41,7 +95,7 @@ try {
   for (let i = 0; i < count; i += concurrency)
     await Promise.all(
       Array.from({ length: concurrency }, () =>
-        sendStagingPayment(sender, payload),
+        sendStrictPayment(sender, payload),
       ),
     );
   const runtimeMs = performance.now() - started;
@@ -63,24 +117,38 @@ try {
       MAX_PAYMENT_BYTES - Buffer.byteLength(JSON.stringify(empty)),
     ),
   };
-  await sendStagingPayment(sender, limit);
+  await sendStrictPayment(sender, limit);
   const expected = posted;
   async function refused(label, op) {
     await assert.rejects(op);
     assert.equal(posted, expected);
     console.log("Payment refused before backend posting:", label);
   }
+  const warn = console.warn;
+  const warnings = [];
+  try {
+    accept = false;
+    console.warn = (...args) => warnings.push(args.join(" "));
+    await assert.rejects(sendStrictPayment(sender, payload));
+  } finally {
+    console.warn = warn;
+    accept = true;
+  }
+  assert.equal(posted, expected);
+  assert.ok(warnings.includes("Payment refused: invalid payment or receipt"));
+  assert.ok(warnings.every((message) => !message.includes(operatorDetail)));
+  console.log("Strict payment transport redacts receiver application errors");
   await refused("limit + 1 byte", () =>
-    sendStagingPayment(sender, { ...limit, message: limit.message + "a" }),
+    sendStrictPayment(sender, { ...limit, message: limit.message + "a" }),
   );
   console.log("Maximum accepted UTF-8 JSON bytes:", MAX_PAYMENT_BYTES);
   await refused("unknown payment profile", () =>
-    sendStagingPayment({ ...sender, profile: "legacy" }, payload),
+    sendStrictPayment({ ...sender, profile: "legacy" }, payload),
   );
   const backendName = ingressOutbound.peerName;
   ingressOutbound.peerName = "other-receiver.test";
   await refused("wrong backend identity", () =>
-    sendStagingPayment(sender, payload),
+    sendStrictPayment(sender, payload),
   );
   ingressOutbound.peerName = backendName;
   const status = readFileSync(receiver.crlFile);
@@ -97,15 +165,26 @@ try {
     "-out",
     "internal.crl",
   );
+  approveTestCrl(receiver);
   await refused("expired signed backend CRL", () =>
-    sendStagingPayment(sender, payload),
+    sendStrictPayment(sender, payload),
   );
   writeFileSync(receiver.crlFile, status);
+  approveTestCrl(receiver);
   await refused("missing sender-side CRL", () =>
-    sendStagingPayment(
+    sendStrictPayment(
       { ...sender, crlFile: join(directory, "absent") },
       payload,
     ),
+  );
+  await refused("missing sender-side CRL approval file", () =>
+    sendStrictPayment(
+      { ...sender, crlSha384File: join(directory, "absent-approval") },
+      payload,
+    ),
+  );
+  await refused("omitted CRL approval configuration", () =>
+    sendStrictPayment({ ...sender, crlSha384File: undefined }, payload),
   );
   const limited = join(directory, "base-provider.cnf");
   writeFileSync(
@@ -124,7 +203,7 @@ try {
   process.env.OPENSSL_CONF = limited;
   try {
     await refused("certificate validation provider without ML-DSA-87", () =>
-      sendStagingPayment(sender, payload),
+      sendStrictPayment(sender, payload),
     );
   } finally {
     if (oldConfig === undefined) delete process.env.OPENSSL_CONF;
@@ -134,7 +213,7 @@ try {
   process.env.PAYMENT_OPENSSL = join(directory, "unsupported-provider");
   try {
     await refused("unavailable verification provider", () =>
-      sendStagingPayment(sender, payload),
+      sendStrictPayment(sender, payload),
     );
   } finally {
     if (validator === undefined) delete process.env.PAYMENT_OPENSSL;
@@ -163,7 +242,7 @@ try {
     ingressOutbound.port = weaker.address().port;
     await refused(
       "backend offered " + options.ecdhCurve + " / " + options.ciphers,
-      () => sendStagingPayment(sender, payload),
+      () => sendStrictPayment(sender, payload),
     );
   }
   ingressOutbound.port = backend.address().port;
@@ -177,8 +256,9 @@ try {
     "-out",
     "internal.crl",
   );
+  approveTestCrl(receiver);
   await refused("revoked proxy client on established backend listener", () =>
-    sendStagingPayment(sender, payload),
+    sendStrictPayment(sender, payload),
   );
 } finally {
   await Promise.all(

@@ -12,27 +12,28 @@ jobs:
   payment:
     runs-on: ubuntu-24.04
     container: node:24.18.0-trixie@sha256:eb2c73a27cf714b4b6b030f88ab72e62192c38b7d313ea3456695b8ae03c5f3c
-    timeout-minutes: 20
+    timeout-minutes: 100
     defaults:
       run:
         shell: bash
     env:
       NODE_ENV: test
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
-      - run: npm ci --include=dev
+      - name: Build the corrected CNSA TLS runtime
+        run: bash scripts/use-cnsa-reference-node-in-ci.sh "$RUNNER_TEMP/payment-evidence"
+      - run: npm ci --include=dev --ignore-scripts
       - name: Record the verification environment
         run: |
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
-          mkdir -p "$RUNNER_TEMP/payment-evidence"
+          runtime=$(node -p 'process.execPath')
+          expected=$(realpath "$RUNNER_TEMP/cnsa-node/node-v24.23.0/out/Release/node")
+          test "$runtime" = "$expected"
           {
-            git rev-parse HEAD
-            node -p 'JSON.stringify(process.versions)'
-            openssl version -a
-            npm --version
-            uname -a
+            bash scripts/record-sdk-staging-runtime.sh
+            openssl dgst -sha384 "$runtime"
           } > "$RUNNER_TEMP/payment-evidence/runtime.txt"
       - name: Check two protected connections and ledger refusals
         run: |
@@ -44,13 +45,22 @@ jobs:
           SDK_TEST_OFFLINE_PROMOTION: "1"
         run: |
           set -o pipefail
-          node --test tests/release/sdk-release.test.mjs | tee "$RUNNER_TEMP/payment-evidence/trust.log"
+          node --test tests/release/*.test.mjs | tee "$RUNNER_TEMP/payment-evidence/trust.log"
           npm run example:cnsa-payment-release -- "$RUNNER_TEMP/test-release" | tee "$RUNNER_TEMP/payment-evidence/release.log"
       - name: Check custody, receiver restart and posting
         run: |
           set -o pipefail
           npm run test:e2e:staging | tee "$RUNNER_TEMP/payment-evidence/settlement.log"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: "22.14.0"
+      - name: Check the installed SDK on its minimum Node runtime
+        run: |
+          set -o pipefail
+          cd "$RUNNER_TEMP/test-release/deployment"
+          cp "$GITHUB_WORKSPACE/examples/quantum-safe-payment/minimum-sdk-runtime-check.mjs" .
+          node minimum-sdk-runtime-check.mjs | tee "$RUNNER_TEMP/payment-evidence/minimum-sdk-runtime.log"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
           name: staging-payment-evidence

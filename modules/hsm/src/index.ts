@@ -77,6 +77,7 @@ export type {
 // Sync methods are backward-compatible but only work with the simulator.
 // ---------------------------------------------------------------------------
 
+import { requireCommercialPaymentProcess } from "../../shared/src/payment-process-profile.js";
 import type {
   HsmSlotConfig,
   HsmKeyPair,
@@ -493,6 +494,7 @@ export class HsmClient {
   // ---------------------------------------------------------------------------
 
   private validateConfig(config: HsmSlotConfig): void {
+    requireCommercialPaymentProcess("Legacy HSM initialization");
     if (config.slotId.trim().length === 0) {
       throw new Error("HSM initialize: slotId must not be empty");
     }

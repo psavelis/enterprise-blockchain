@@ -12,6 +12,7 @@
  * @see domain/ports.ts for settlement port interfaces
  */
 
+import { requireCommercialPaymentProcess } from "../../shared/payment-process-profile.js";
 import type {
   AssetType,
   Tier2BlockProof,
@@ -117,6 +118,7 @@ export class SettlementService {
   async settleAllRails(
     blockProof: Tier2BlockProof,
   ): Promise<SettleAllRailsResult> {
+    requireCommercialPaymentProcess("Legacy STARK rail settlement");
     const results: SettlementRailResult[] = [];
 
     // Get all pending entries for this block
@@ -149,6 +151,7 @@ export class SettlementService {
     submittedEntry: OutboxEntry,
     submittedBlock: Tier2BlockProof,
   ): Promise<SettlementRailResult> {
+    requireCommercialPaymentProcess("Legacy STARK rail settlement");
     // Retain the exact operation across asynchronous verification and rail dispatch.
     const entry = structuredClone(submittedEntry);
     const blockProof = structuredClone(submittedBlock);
@@ -250,6 +253,7 @@ export class SettlementService {
    * Process all retryable entries.
    */
   async processRetries(): Promise<SettlementRailResult[]> {
+    requireCommercialPaymentProcess("Legacy STARK rail settlement");
     const results: SettlementRailResult[] = [];
 
     for (const assetType of ["SOL", "BTC", "USD"] as AssetType[]) {
@@ -291,6 +295,7 @@ export class SettlementService {
     bitcoin: { available: boolean; healthy: boolean; details?: unknown };
     fiat: { available: boolean; healthy: boolean; details?: unknown };
   }> {
+    requireCommercialPaymentProcess("Legacy rail health checks");
     const result = {
       solana: { available: false, healthy: false } as {
         available: boolean;

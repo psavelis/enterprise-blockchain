@@ -14,6 +14,7 @@
  * never leave hardware-protected storage.
  */
 
+import { requireCommercialPaymentProcess } from "../../../../shared/src/payment-process-profile.js";
 import {
   constants,
   createCipheriv,
@@ -72,6 +73,7 @@ export class SimulatorCryptoAdapter implements HsmCryptoPort {
   // ---------------------------------------------------------------------------
 
   async initialize(config: HsmCryptoConfig): Promise<void> {
+    requireCommercialPaymentProcess("Software HSM adapter");
     if (config.type !== "simulator") {
       throw new Error("SimulatorCryptoAdapter requires type: 'simulator'");
     }
@@ -450,6 +452,7 @@ export class SimulatorCryptoAdapter implements HsmCryptoPort {
   // ---------------------------------------------------------------------------
 
   private assertInitialized(): void {
+    requireCommercialPaymentProcess("Software HSM adapter");
     if (!this.initialized) {
       throw new Error("SimulatorCryptoAdapter not initialized");
     }

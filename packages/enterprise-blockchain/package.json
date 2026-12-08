@@ -79,6 +79,18 @@
       "types": "./dist/integrations/index.d.ts",
       "import": "./dist/integrations/index.js"
     },
+    "./integrations/fabric": {
+      "types": "./dist/integrations/fabric-gateway/index.d.ts",
+      "import": "./dist/integrations/fabric-gateway/index.js"
+    },
+    "./integrations/besu": {
+      "types": "./dist/integrations/besu-client/index.d.ts",
+      "import": "./dist/integrations/besu-client/index.js"
+    },
+    "./integrations/corda": {
+      "types": "./dist/integrations/corda-gateway/index.d.ts",
+      "import": "./dist/integrations/corda-gateway/index.js"
+    },
     "./payment-transport": {
       "types": "./dist/integrations/shared/payment-transport.d.ts",
       "import": "./dist/integrations/shared/payment-transport.js"
@@ -103,8 +115,8 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@noble/post-quantum": "^0.7.1",
-    "shamir-secret-sharing": "^0.0.4"
+    "@noble/post-quantum": "0.7.1",
+    "shamir-secret-sharing": "0.0.4"
   },
   "peerDependencies": {
     "@grpc/grpc-js": "^1.14.0",
@@ -119,7 +131,7 @@
     "@opentelemetry/semantic-conventions": "^1.40.0",
     "ethers": "^6.16.0",
     "graphene-pk11": "^2.3.0",
-    "starknet": "^9.4.0"
+    "starknet": "^10.8.0"
   },
   "peerDependenciesMeta": {
     "@grpc/grpc-js": {

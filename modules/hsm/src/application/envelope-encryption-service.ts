@@ -1,3 +1,4 @@
+import { requireCommercialPaymentProcess } from "../../../shared/src/payment-process-profile.js";
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 
 import type {
@@ -34,6 +35,7 @@ export class EnvelopeEncryptionService {
    * For hardware HSM support, use encryptAsync().
    */
   encrypt(kekLabel: string, plaintext: string): EnvelopeEncryptionResult {
+    requireCommercialPaymentProcess("Legacy HSM envelope encryption");
     const dek = randomBytes(32);
 
     const payloadIv = randomBytes(12);
@@ -63,6 +65,7 @@ export class EnvelopeEncryptionService {
    * For hardware HSM support, use decryptAsync().
    */
   decrypt(wrappedDek: WrappedKey, encryptedRecord: EncryptedRecord): string {
+    requireCommercialPaymentProcess("Legacy HSM envelope encryption");
     const dek = this.symmetric.unwrapKey(wrappedDek);
 
     const iv = Buffer.from(encryptedRecord.iv, "hex");
@@ -103,6 +106,7 @@ export class EnvelopeEncryptionService {
     kekLabel: string,
     plaintext: string,
   ): Promise<EnvelopeEncryptionResult> {
+    requireCommercialPaymentProcess("Legacy HSM envelope encryption");
     const dek = randomBytes(32);
 
     const payloadIv = randomBytes(12);
@@ -136,6 +140,7 @@ export class EnvelopeEncryptionService {
     wrappedDek: WrappedKey,
     encryptedRecord: EncryptedRecord,
   ): Promise<string> {
+    requireCommercialPaymentProcess("Legacy HSM envelope encryption");
     // Use async unwrap for PKCS#11 support
     const dek = await this.symmetric.unwrapKeyAsync(wrappedDek);
 

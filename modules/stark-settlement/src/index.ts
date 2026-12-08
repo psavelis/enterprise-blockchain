@@ -218,6 +218,7 @@ export type {
 // Service Context
 // ─────────────────────────────────────────────────────────────────────────────
 
+import { requireCommercialPaymentProcess } from "../../shared/src/payment-process-profile.js";
 import type {
   StarkProofGeneratorPort,
   LedgerPersistencePort,
@@ -288,18 +289,18 @@ export interface CreateContextOptions {
  *   tier2BatchSize: 2,
  * });
  *
- * // Custom adapters (clock must be passed to StarknetProofAdapter)
+ * // Simulated Starknet commitments with the in-memory demo store
  * const clock = new SystemClock();
- * const prodCtx = createDefaultContext({
+ * const starknetDemo = createDefaultContext({
  *   clock,
  *   starkProver: new StarknetProofAdapter(clock),
- *   ledgerStore: new PostgresLedgerStore(connectionString),
  * });
  * ```
  */
 export function createDefaultContext(
   options: CreateContextOptions = {},
 ): SettlementContext {
+  requireCommercialPaymentProcess("Legacy STARK settlement context");
   const clock = options.clock ?? new SystemClock();
   const ledgerStore = options.ledgerStore ?? new InMemoryLedgerStore();
   const outboxStore = options.outboxStore ?? new InMemoryOutboxStore();
@@ -353,14 +354,15 @@ export interface ProductionContextOptions extends Omit<
 /**
  * Create a context for production with full batch sizes.
  *
- * By default, uses the StoneProofAdapter for real STARK proof generation.
- * Set useMockProver: true to use the mock adapter for testing without Docker.
+ * The default Stone adapter uses an enrolled local verifier for externally
+ * generated proofs. Set useMockProver: true for simulated testing.
  *
  * Requires 128 * 64 = 8,192 transactions per block proof.
  */
 export function createProductionContext(
   options: ProductionContextOptions = {},
 ): SettlementContext {
+  requireCommercialPaymentProcess("Legacy STARK settlement context");
   const clock = options.clock ?? new SystemClock();
 
   // Use Stone prover by default, mock if explicitly requested

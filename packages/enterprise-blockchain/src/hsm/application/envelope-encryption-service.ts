@@ -1,3 +1,4 @@
+import { requireCommercialPaymentProcess } from "../../shared/payment-process-profile.js";
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 
 import type {
@@ -22,6 +23,7 @@ export class EnvelopeEncryptionService {
   ) {}
 
   encrypt(kekLabel: string, plaintext: string): EnvelopeEncryptionResult {
+    requireCommercialPaymentProcess("Legacy HSM envelope encryption");
     const dek = randomBytes(32);
 
     const payloadIv = randomBytes(12);
@@ -47,6 +49,7 @@ export class EnvelopeEncryptionService {
   }
 
   decrypt(wrappedDek: WrappedKey, encryptedRecord: EncryptedRecord): string {
+    requireCommercialPaymentProcess("Legacy HSM envelope encryption");
     const dek = this.symmetric.unwrapKey(wrappedDek);
 
     const iv = Buffer.from(encryptedRecord.iv, "hex");

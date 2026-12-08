@@ -1,5 +1,6 @@
 /* eslint-disable @typescript-eslint/no-unnecessary-type-assertion */
 /* eslint-disable @typescript-eslint/restrict-template-expressions */
+import { requireCommercialPaymentProcess } from "../../../shared/src/payment-process-profile.js";
 import {
   constants,
   createPrivateKey,
@@ -75,6 +76,7 @@ export class AsymmetricKeyService {
    * For hardware HSM support, use generateKeyPairAsync().
    */
   generateKeyPair(keyLabel: string): HsmKeyPair {
+    requireCommercialPaymentProcess("Legacy HSM signing");
     if (this.keyStore.has(keyLabel)) {
       throw new Error(`HSM key already exists: ${keyLabel}`);
     }
@@ -208,6 +210,7 @@ export class AsymmetricKeyService {
     keyLabel: string,
     options?: KeyGenOptions,
   ): Promise<HsmKeyPair> {
+    requireCommercialPaymentProcess("Legacy HSM signing");
     if (this.keyStore.has(keyLabel)) {
       throw new Error(`HSM key already exists: ${keyLabel}`);
     }
@@ -442,6 +445,7 @@ export class AsymmetricKeyService {
   // ---------------------------------------------------------------------------
 
   private requireAsymmetric(keyLabel: string): AsymmetricKeyEntry {
+    requireCommercialPaymentProcess("Legacy HSM signing");
     const entry = this.keyStore.get(keyLabel);
     if (!entry) {
       this.audit.record("keyLookup", keyLabel, "failed", "key not found");

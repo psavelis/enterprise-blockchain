@@ -102,44 +102,53 @@ describe("E2E: Besu Blockchain Integration", { skip: SKIP_E2E }, () => {
       );
     });
 
-    it("both validators are on the same chain", async (t) => {
+    it("both dev nodes use the configured test genesis", async (t) => {
       if (!besuAvailable) {
         t.skip("Besu nodes not available");
         return;
       }
 
-      const status0 = await healthChecker.checkHealth(BESU_VALIDATOR_0);
-      const status1 = await healthChecker.checkHealth(BESU_VALIDATOR_1);
-
-      assert.equal(status0.chainId, status1.chainId, "Chain IDs should match");
-      // Block numbers should be within a reasonable range of each other
-      const diff =
-        (status0.blockNumber ?? 0n) > (status1.blockNumber ?? 0n)
-          ? (status0.blockNumber ?? 0n) - (status1.blockNumber ?? 0n)
-          : (status1.blockNumber ?? 0n) - (status0.blockNumber ?? 0n);
-      assert.ok(diff < 10n, "Block numbers should be within 10 blocks");
+      const [genesis0, genesis1] = await Promise.all([
+        providerFactory.createProvider(BESU_VALIDATOR_0).getBlock(0),
+        providerFactory.createProvider(BESU_VALIDATOR_1).getBlock(0),
+      ]);
+      assert.ok(genesis0?.hash, "Validator-0 must report a genesis hash");
+      assert.ok(genesis1?.hash, "Validator-1 must report a genesis hash");
+      assert.equal(
+        genesis0.hash,
+        genesis1.hash,
+        "Dev genesis hashes should match",
+      );
     });
   });
 
   describe("Block Production", () => {
-    it("blocks are being produced", async (t) => {
+    it("both dev nodes independently produce new blocks", async (t) => {
       if (!besuAvailable) {
         t.skip("Besu nodes not available");
         return;
       }
 
-      const provider = providerFactory.createProvider(BESU_VALIDATOR_0);
-      const blockBefore = await provider.getBlockNumber();
+      // Compose starts independent dev miners. Their heights can diverge.
+      const profiles = [BESU_VALIDATOR_0, BESU_VALIDATOR_1];
+      const providers = profiles.map((profile) =>
+        providerFactory.createProvider(profile),
+      );
+      const before = await Promise.all(
+        providers.map((provider) => provider.getBlockNumber()),
+      );
 
-      // Wait for new blocks (Besu dev mode produces blocks every ~1s)
       await new Promise((resolve) => setTimeout(resolve, 3000));
 
-      const blockAfter = await provider.getBlockNumber();
-
-      assert.ok(
-        blockAfter > blockBefore,
-        `Blocks should advance: ${blockBefore} → ${blockAfter}`,
+      const after = await Promise.all(
+        providers.map((provider) => provider.getBlockNumber()),
       );
+      for (const [index, height] of before.entries()) {
+        assert.ok(
+          after[index]! > height,
+          "Dev node should advance: " + profiles[index]!.rpcUrl,
+        );
+      }
     });
 
     it("can retrieve block details", async (t) => {
