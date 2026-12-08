@@ -1,11 +1,11 @@
 # @psavelis/enterprise-blockchain
 
-Production-grade TypeScript modules for recursive STARK settlement, post-quantum cryptography (ML-KEM/ML-DSA), MPC, HSM, and multi-rail (Solana + Bitcoin + fiat) infrastructure.
+TypeScript SDK for post-quantum payment building blocks, MPC, HSM patterns, STARK proof workflows, and settlement integration examples.
 
 [![npm version](https://img.shields.io/npm/v/@psavelis/enterprise-blockchain)](https://www.npmjs.com/package/@psavelis/enterprise-blockchain)
 [![License: Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](https://github.com/psavelis/enterprise-blockchain/blob/main/LICENSE)
 
-## Install in 10 Seconds
+## Install
 
 ```bash
 npm install @psavelis/enterprise-blockchain
@@ -23,6 +23,10 @@ const decrypted = kem.decapsulate(ciphertext, secretKey, "ml-kem-768");
 ```
 
 ---
+
+## Payment deployment
+
+The commercial payment examples use X25519 with ML-KEM-768 and ML-DSA-65. The opt-in strict staging profile uses ML-KEM-1024, ML-DSA-87, AES-256-GCM and SHA-384 with mutually authenticated TLS 1.3. Verify the signed archive from the approved revision and follow the installation and migration instructions before enabling settlement. The strict path refuses unqualified Fabric, Besu and Corda links. The Bitcoin, Solana and fiat adapters simulate settlement. [SDK migration](https://github.com/psavelis/enterprise-blockchain/blob/main/docs/security/sdk-production-readiness.md) · [Signed release instructions](https://github.com/psavelis/enterprise-blockchain/blob/main/docs/security/sdk-release-staging.md)
 
 ## Industry Use Cases
 
@@ -391,10 +395,10 @@ Strict hexagonal architecture with clean domain/ports/adapters separation. Domai
 | Post-Quantum Signatures   | NIST FIPS 204 (ML-DSA-65)                         |
 | Hybrid KEM                | X25519 + ML-KEM-768 (Chrome/Firefox TLS approach) |
 | STARK Proofs              | 3-tier recursive aggregation (8,192 tx/block)     |
-| Multi-Rail Settlement     | Solana, Bitcoin (PSBT), Fiat (ISO 20022)          |
-| HSM Integration           | PKCS#11-style with full audit logging             |
+| Simulated settlement      | Solana, Bitcoin (PSBT), Fiat (ISO 20022)          |
+| HSM simulator             | PKCS#11-style operations and audit logging        |
 | Threshold Secret Sharing  | Shamir k-of-n with 256-bit production field       |
-| Quantum-Safe Bitcoin      | BIP-360-inspired Pay-to-Merkle-Root               |
+| Bitcoin policy examples   | BIP-360-inspired Pay-to-Merkle-Root               |
 | Observability             | OpenTelemetry tracing and metrics                 |
 
 ---

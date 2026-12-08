@@ -23,9 +23,21 @@ The Publish Library workflow builds one tarball from the checked-out commit. The
 }
 ```
 
+## Verify the registry copy
+
+Dispatch Publish Library with the default dry run first. After review and release approval, use the approved ref and explicitly set `dry_run=false`. Pushing a tag alone does not start publication.
+
+The post-publication job uses the staging trust policy without the npm publishing credential. It fetches the exact version from the public registry, verifies its SHA-512 integrity, and compares its bytes to the independently verified ML-DSA-87 manifest and the staging SHA-384 receipt. Retain the `sdk-registry-verification` artifact with the signed pack and deployment record. If the version is temporarily unavailable, rerun the registry verification job after the registry reports it. A persistent absence or any mismatch holds downstream rollout for investigation.
+
+An operator can rerun the check from the approved revision with the independently provisioned `SDK_RELEASE_POLICY` and `SDK_STAGED_SHA384` recorded by staging.
+
+```sh
+node scripts/sdk-release.mjs verify-registry /path/to/signed-artifact
+```
+
 ## Exercise a local dry run
 
-Use a clean committed checkout, Node 24.18.0, npm and tar. Install the locked build dependencies with `npm ci`. The following commands run the trust regression checks, build and pack once, sign with a temporary local ML-DSA-87 key, install in a fresh consumer, run the cross-provider vectors and both payment profiles, then simulate npm publication from the identical bytes. Use a new output directory outside the checkout.
+Use a clean committed checkout, Node 24.18.0, npm and tar. Install the locked build dependencies with `npm ci`. The following commands run the trust regression checks, build and pack once, sign with a temporary local ML-DSA-87 key, install in a fresh consumer, run the cross-provider vectors, both payment profiles, enrolled-ledger authorization and simulated device-attestation checks from the installed SDK, then simulate npm publication from the identical bytes. Use a new output directory outside the checkout.
 
 ```sh
 node --test tests/release/sdk-release.test.mjs
@@ -49,4 +61,4 @@ The release-bound CLI is derived from the Git objects named by the signed manife
 
 Pull-request acceptance rehearses the final npm publication in an empty offline cache, allowing a previously published revision to be retested. Protected release dry runs use the public registry and require an available package version.
 
-Dispatch **Publish Library** on the reviewed ref with **Dry run** enabled. Its build, sign, stage and promote jobs transfer one immutable candidate between runners. Staging pins direct dependencies to the reviewed source lock and checks every installed registry dependency's version and integrity. It installs a private copy of the verified bytes with lifecycle scripts disabled. A failed payment or vector check withholds the staging digest. Promotion downloads the signed artifact again, checks its own policy and staged digest, and invokes npm with the verified tarball. A version tag matching `v*.*.*`, or a manual dispatch with dry run disabled, selects actual publication. Merging into the default branch does not trigger this workflow.
+Dispatch **Publish Library** on the reviewed ref with **Dry run** enabled. Its build, sign, stage and promote jobs transfer one immutable candidate between runners. Staging pins direct dependencies to the reviewed source lock and checks every installed registry dependency's version and integrity. It installs a private copy of the verified bytes with lifecycle scripts disabled. A failed payment or vector check withholds the staging digest. Promotion downloads the signed artifact again, checks its own policy and staged digest, and invokes npm with the verified tarball. Publication requires an explicitly authorized manual dispatch with dry run disabled.

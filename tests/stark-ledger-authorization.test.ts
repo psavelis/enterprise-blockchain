@@ -1,10 +1,31 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {
-  createTestContext,
-  LedgerService,
-  type TransactionPayload,
-} from "../modules/stark-settlement/src/index";
+import type { TransactionPayload } from "../modules/stark-settlement/src/index";
+
+const sdkName = "@psavelis/enterprise-blockchain/stark-settlement";
+const { createTestContext, LedgerService, StarknetProofAdapter } =
+  process.env.PAYMENT_PACKED_SDK === "1"
+    ? ((await import(
+        sdkName
+      )) as typeof import("../modules/stark-settlement/src/index.js"))
+    : await import("../modules/stark-settlement/src/index.js");
+
+test("the SDK root loads without optional settlement peers", async (t) => {
+  if (process.env.PAYMENT_PACKED_SDK !== "1") {
+    t.skip("Requires a clean installed SDK");
+    return;
+  }
+  const rootPackage = "@psavelis/enterprise-blockchain";
+  const root = (await import(rootPackage)) as {
+    LedgerService: typeof LedgerService;
+  };
+  assert.equal(root.LedgerService, LedgerService);
+  assert.throws(
+    () => new StarknetProofAdapter(createTestContext().clock),
+    /requires the optional starknet peer dependency/,
+  );
+});
+
 test("the ledger verifies the signed final payload against enrolled authority before any posting", async () => {
   const ctx = createTestContext();
   const owner = ctx.dilithium.generateKeyPair(),
