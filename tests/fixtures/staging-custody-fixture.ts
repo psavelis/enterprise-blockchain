@@ -181,6 +181,7 @@ export async function testCustody(dir: string, legacyRoster = false) {
     instruction,
     enroll,
     rotate,
+    signPolicy: policySignature,
     open,
     restart(database = file) {
       store.close();

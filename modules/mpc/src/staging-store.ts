@@ -121,6 +121,33 @@ export function encodeStagingPolicy(p: StagingPolicy) {
     ]),
   );
 }
+function advanceOfficerAttestations(
+  policy: StagingPolicy,
+  previouslyActive: ReadonlyMap<string, string>,
+  seen: Set<string>,
+) {
+  const active = new Map<string, string>();
+  const conflicts = new Set<string>();
+  for (const officer of policy.officers) {
+    if (officer.custody === undefined) continue;
+    const publicKey = stagingOfficerTrust(officer).publicKey;
+    const fingerprint = createHash("sha384").update(publicKey).digest("hex");
+    if (
+      (seen.has(fingerprint) &&
+        previouslyActive.get(fingerprint) !== officer.subject) ||
+      active.has(fingerprint) ||
+      conflicts.has(fingerprint)
+    ) {
+      active.delete(fingerprint);
+      conflicts.add(fingerprint);
+    } else {
+      active.set(fingerprint, officer.subject);
+    }
+    seen.add(fingerprint);
+  }
+  return { active, available: conflicts.size === 0 };
+}
+
 export function stagingPaymentOrder(i: StagingInstruction): PaymentOrder {
   for (const field of [i.sender, i.recipient, i.beneficiary, i.nonce])
     if (typeof field !== "string" || !field || field.length > 256)
@@ -278,6 +305,7 @@ export class StagingStore {
   readonly #db: DatabaseSync;
   readonly #root: Buffer;
   readonly #enrollments: StatementSync;
+  readonly #policies: StatementSync;
   readonly #receiverAdmission: StatementSync;
   #writerFence?: string;
   constructor(
@@ -304,6 +332,9 @@ export class StagingStore {
       // Keep the statement alive for the full lifetime of its SQLite iterators.
       this.#enrollments = this.#db.prepare(
         "SELECT record,signature FROM st_bank ORDER BY id",
+      );
+      this.#policies = this.#db.prepare(
+        "SELECT revision,document,signature FROM st_policy ORDER BY revision",
       );
       this.#receiverAdmission = this.#db.prepare(
         "SELECT generation,fence_sha384 FROM st_receiver_fence WHERE id=1",
@@ -381,47 +412,59 @@ export class StagingStore {
   }
   setPolicy(policy: StagingPolicy, signature: string) {
     this.transaction(() => {
-      const prior = this.#db
-        .prepare("SELECT MAX(revision) AS rev FROM st_policy")
-        .get();
+      const history = this.signedPolicyHistory();
       if (
         !Number.isSafeInteger(policy.revision) ||
-        policy.revision !== Number(prior?.rev ?? 0) + 1
+        policy.revision !== (history.policy?.revision ?? 0) + 1
       )
         throw new Error("Stale approval policy revision");
-      if (
-        !dsa.verify(
-          encodeStagingPolicy(policy),
-          Buffer.from(signature, "base64"),
-          this.#root,
-          "ml-dsa-87",
-        )
-      )
-        throw new Error("Untrusted approval policy");
+      this.verifyPolicy(policy, signature);
       this.members(policy, this.directory());
+      if (
+        !advanceOfficerAttestations(policy, history.active, history.seen)
+          .available
+      )
+        throw new Error("Retired or reassigned officer attestation key");
       this.#db
         .prepare("INSERT INTO st_policy VALUES(?,?,?)")
         .run(policy.revision, JSON.stringify(policy), signature);
     });
   }
   policy(): StagingPolicy {
-    const row = this.#db
-      .prepare(
-        "SELECT document,signature FROM st_policy ORDER BY revision DESC LIMIT 1",
-      )
-      .get();
-    if (!row) throw new Error("No approval policy enrolled");
-    const policy = JSON.parse(String(row.document)) as StagingPolicy;
+    const history = this.signedPolicyHistory();
+    if (!history.policy) throw new Error("No approval policy enrolled");
+    if (!history.available)
+      throw new Error("Retired or reassigned officer attestation key");
+    return history.policy;
+  }
+  private verifyPolicy(policy: StagingPolicy, signature: string): void {
     if (
       !dsa.verify(
         encodeStagingPolicy(policy),
-        Buffer.from(String(row.signature), "base64"),
+        Buffer.from(signature, "base64"),
         this.#root,
         "ml-dsa-87",
       )
     )
       throw new Error("Untrusted approval policy");
-    return policy;
+  }
+  private signedPolicyHistory() {
+    let policy: StagingPolicy | undefined;
+    let active = new Map<string, string>();
+    let available = true;
+    const seen = new Set<string>();
+    for (const row of this.#policies.iterate()) {
+      const next = JSON.parse(String(row.document)) as StagingPolicy;
+      if (
+        next.revision !== row.revision ||
+        next.revision !== (policy?.revision ?? 0) + 1
+      )
+        throw new Error("Invalid signed approval policy history revision");
+      this.verifyPolicy(next, String(row.signature));
+      ({ active, available } = advanceOfficerAttestations(next, active, seen));
+      policy = next;
+    }
+    return { policy, active, seen, available };
   }
   private members(policy: StagingPolicy, directory: BankKeyDirectory) {
     if (

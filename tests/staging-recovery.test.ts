@@ -676,3 +676,95 @@ test("strict bank key retirement survives authenticated journal recovery", async
     recovered.close();
   }
 });
+
+test("officer attestation retirement survives signed roster restore", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "pay-attestation-history-"));
+  const fx = await testCustody(dir);
+  try {
+    const previousRisk = fx.officerCustody("risk");
+    await fx.rotateAttestation("risk");
+    const quorum = ["risk", "payments", "replacement"];
+    fx.rotate(quorum, 2);
+    const retired = /Retired or reassigned officer attestation key/;
+    assert.throws(
+      () =>
+        fx.rotate(quorum, 3, (subject) =>
+          subject === "risk" ? previousRisk : fx.officerCustody(subject),
+        ),
+      retired,
+    );
+    assert.throws(() => fx.rotate(fx.officers, 3), retired);
+    assert.throws(
+      () =>
+        fx.rotate(fx.officers, 3, (subject) =>
+          fx.officerCustody(subject === "audit" ? "replacement" : subject),
+        ),
+      retired,
+    );
+    assert.equal(fx.store.policy().revision, 2);
+
+    // Preserve a registrar-signed entry that an earlier SDK could store.
+    const current = fx.store.policy();
+    const historical = {
+      revision: 3,
+      officers: current.officers.map((member) =>
+        member.subject === "risk"
+          ? { ...member, custody: previousRisk }
+          : member,
+      ),
+    };
+    const legacyDb = new DatabaseSync(fx.file);
+    try {
+      legacyDb
+        .prepare("INSERT INTO st_policy VALUES(?,?,?)")
+        .run(
+          historical.revision,
+          JSON.stringify(historical),
+          fx.signPolicy(historical),
+        );
+    } finally {
+      legacyDb.close();
+    }
+    const registrar = readFileSync(join(dir, "registrar.pub"));
+    const checkpoint = readStagingRecoveryStateSha384(fx.file, registrar);
+    const backup = join(dir, "approved-roster.sqlite");
+    const digest = await createStagingBackup(fx.file, backup, registrar);
+    const restored = join(dir, "restored-roster.sqlite");
+    await restoreStagingBackup(backup, restored, registrar, digest, checkpoint);
+    assert.equal(
+      readStagingRecoveryStateSha384(restored, registrar),
+      checkpoint,
+    );
+
+    fx.restart(restored);
+    const instruction = fx.instruction;
+    const approve = (subject: string) =>
+      signStagingApproval(fx.store, fx.provider(subject), instruction);
+    assert.throws(approve.bind(null, "risk"), retired);
+    assert.throws(() => fx.rotate(quorum, 4), retired);
+    assert.equal(fx.store.balance(instruction.beneficiary), 0);
+
+    await fx.rotateAttestation("risk");
+    fx.rotate(quorum, 4);
+    const envelope = createStagingEnvelope(fx.store, fx.provider("sender"), {
+      instruction,
+      approvals: quorum.map(approve),
+    });
+    const receive = () =>
+      receiveStagingEnvelope(
+        fx.store,
+        fx.provider("receiver"),
+        "sender",
+        envelope,
+      );
+    const receipt = receive();
+    assert.equal(receive().receipt, receipt.receipt);
+    assert.equal(fx.store.balance(instruction.beneficiary), instruction.cents);
+    t.diagnostic(
+      "Retired officer attestation keys stayed unavailable after roster restore",
+    );
+  } finally {
+    fx.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
