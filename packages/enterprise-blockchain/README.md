@@ -504,6 +504,8 @@ The published `/hsm` entry point exports the in-memory HSM simulator for the com
 
 The strict payment profile refuses legacy STARK signing key generation, transaction signing and signature verification, account enrollment, transaction posting, proof dispatch and settlement outbox creation. These restrictions apply to directly constructed SDK services and signing adapters. Use ledger queries for read-only reconciliation.
 
+The Bitcoin, Solana and fiat simulators are commercial-only, including deposit subscriptions and callbacks, synthetic funding lookups and health checks.
+
 The mock and Starknet proof adapters are commercial-profile fixtures. The Starknet fixture produces commitments and checks block structure. Real Starknet proof acceptance requires a deployed and independently validated Cairo verifier.
 
 Enroll `spendingPublicKey` when creating a mirror account and sign the final `TransactionPayload` on the owner side. Pass `{payload,signature}` to `ledger.submitTransaction`. Custom persistence adapters must atomically commit authorization, both balances and the proof. See the [account-authorization example](https://github.com/psavelis/enterprise-blockchain/tree/main/examples/stark-cross-border-settlement).

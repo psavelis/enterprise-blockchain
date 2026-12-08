@@ -256,3 +256,103 @@ test("strict SDK refuses legacy settlement signing through direct adapters", (t)
     else process.env.PAYMENT_PROFILE = original;
   }
 });
+
+test("strict SDK isolates direct rail simulator funding and readiness methods", async (t) => {
+  const original = process.env.PAYMENT_PROFILE;
+  try {
+    process.env.PAYMENT_PROFILE = "commercial";
+    const { clock } = createTestContext();
+    const bitcoin = new BitcoinTestnetAdapter(clock);
+    const mockBitcoin = new MockBitcoinAdapter(clock);
+    const solana = new SolanaDevnetAdapter(clock);
+    const mockSolana = new MockSolanaAdapter(clock);
+    const fiatAdapters = [
+      new FiatMockAdapter(clock),
+      new MockFiatAdapter(clock),
+    ];
+    const address = "synthetic-address";
+    const bitcoinDeposit = t.mock.fn(() => {});
+    const solanaDeposit = t.mock.fn(() => {});
+    const unused = t.mock.fn(() => {});
+    const bitcoinWatch = await bitcoin.watchAddresses(
+      [address],
+      bitcoinDeposit,
+    );
+    const solanaWatch = await solana.subscribeDeposits(
+      [address],
+      solanaDeposit,
+    );
+    bitcoin.simulateDeposit(address, 1n, "synthetic-btc", 1);
+    solana.simulateDeposit(address, 1n, "synthetic-sol");
+    assert.equal(bitcoinDeposit.mock.callCount(), 1);
+    assert.equal(solanaDeposit.mock.callCount(), 1);
+
+    assert.equal((await bitcoin.getUtxos(address)).length, 1);
+    assert.equal((await mockBitcoin.getUtxos(address))[0]?.confirmed, true);
+    assert.ok(await solana.getOrCreateLookupTable([address]));
+    assert.ok(await mockSolana.getOrCreateLookupTable([address]));
+    for (const adapter of [
+      bitcoin,
+      mockBitcoin,
+      solana,
+      mockSolana,
+      ...fiatAdapters,
+    ])
+      assert.equal((await adapter.getHealth()).healthy, true);
+
+    const clockUuid = t.mock.method(clock, "uuid");
+    const strictRefusal = /unavailable in the strict payment profile/;
+    process.env.PAYMENT_PROFILE = "cnsa-2.0";
+    for (const adapter of [bitcoin, mockBitcoin]) {
+      await assert.rejects(
+        adapter.watchAddresses([address], unused),
+        strictRefusal,
+      );
+      await assert.rejects(adapter.getUtxos(address), strictRefusal);
+    }
+    for (const adapter of [solana, mockSolana]) {
+      await assert.rejects(
+        adapter.subscribeDeposits([address], unused),
+        strictRefusal,
+      );
+      await assert.rejects(
+        adapter.getOrCreateLookupTable([address]),
+        strictRefusal,
+      );
+    }
+    for (const adapter of [
+      bitcoin,
+      mockBitcoin,
+      solana,
+      mockSolana,
+      ...fiatAdapters,
+    ])
+      await assert.rejects(adapter.getHealth(), strictRefusal);
+    assert.throws(
+      () => bitcoin.simulateDeposit(address, 1n, "refused-btc", 1),
+      strictRefusal,
+    );
+    assert.throws(
+      () => solana.simulateDeposit(address, 1n, "refused-sol"),
+      strictRefusal,
+    );
+    assert.equal(clockUuid.mock.callCount(), 0);
+    assert.equal(bitcoinDeposit.mock.callCount(), 1);
+    assert.equal(solanaDeposit.mock.callCount(), 1);
+
+    bitcoinWatch.unwatch();
+    solanaWatch.unsubscribe();
+    process.env.PAYMENT_PROFILE = "commercial";
+    bitcoin.simulateDeposit(address, 1n, "after-cleanup-btc", 1);
+    solana.simulateDeposit(address, 1n, "after-cleanup-sol");
+    assert.equal(bitcoinDeposit.mock.callCount(), 1);
+    assert.equal(solanaDeposit.mock.callCount(), 1);
+    assert.equal(unused.mock.callCount(), 0);
+    t.diagnostic(
+      "Direct rail simulators refused subscriptions, deposits, synthetic lookups and health reports before effects",
+    );
+  } finally {
+    if (original === undefined) delete process.env.PAYMENT_PROFILE;
+    else process.env.PAYMENT_PROFILE = original;
+  }
+});

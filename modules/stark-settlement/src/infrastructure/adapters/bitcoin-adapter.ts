@@ -129,6 +129,7 @@ export class BitcoinTestnetAdapter implements BitcoinSettlementPort {
     addresses: readonly string[],
     callback: (deposit: DepositEvent) => void,
   ): Promise<{ unwatch: () => void }> {
+    requireCommercialPaymentProcess("Bitcoin settlement simulator");
     const watchId = `watch-${this.watchCounter++}`;
 
     for (const address of addresses) {
@@ -150,6 +151,7 @@ export class BitcoinTestnetAdapter implements BitcoinSettlementPort {
   }
 
   async getHealth(): Promise<{ healthy: boolean; blockHeight: number }> {
+    requireCommercialPaymentProcess("Bitcoin settlement simulator");
     // In production, this would call /blocks/tip/height
     const blockHeight = Math.floor(Date.now() / 600000) + 2500000; // ~10 min blocks
     return { healthy: true, blockHeight };
@@ -160,6 +162,7 @@ export class BitcoinTestnetAdapter implements BitcoinSettlementPort {
   ): Promise<
     readonly { txid: string; vout: number; value: bigint; confirmed: boolean }[]
   > {
+    requireCommercialPaymentProcess("Bitcoin settlement simulator");
     // In production, this would call /address/{address}/utxo
     // Return mock UTXOs for testing
     return [
@@ -185,6 +188,7 @@ export class BitcoinTestnetAdapter implements BitcoinSettlementPort {
     txid: string,
     confirmations: number,
   ): void {
+    requireCommercialPaymentProcess("Bitcoin settlement simulator");
     const event: DepositEvent = {
       eventId: this.clock.uuid(),
       assetType: "BTC",
@@ -276,10 +280,12 @@ export class MockBitcoinAdapter implements BitcoinSettlementPort {
     _addresses: readonly string[],
     _callback: (deposit: DepositEvent) => void,
   ): Promise<{ unwatch: () => void }> {
+    requireCommercialPaymentProcess("Bitcoin settlement simulator");
     return { unwatch: () => {} };
   }
 
   async getHealth(): Promise<{ healthy: boolean; blockHeight: number }> {
+    requireCommercialPaymentProcess("Bitcoin settlement simulator");
     return { healthy: true, blockHeight: this.blockHeight };
   }
 
@@ -288,6 +294,7 @@ export class MockBitcoinAdapter implements BitcoinSettlementPort {
   ): Promise<
     readonly { txid: string; vout: number; value: bigint; confirmed: boolean }[]
   > {
+    requireCommercialPaymentProcess("Bitcoin settlement simulator");
     return [{ txid: "mock-utxo", vout: 0, value: 100000n, confirmed: true }];
   }
 }

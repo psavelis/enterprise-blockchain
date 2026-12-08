@@ -112,6 +112,7 @@ export class FiatMockAdapter implements FiatSettlementPort {
   }
 
   async getHealth(): Promise<{ healthy: boolean }> {
+    requireCommercialPaymentProcess("Fiat settlement simulator");
     // Mock always healthy
     return { healthy: true };
   }
@@ -297,6 +298,7 @@ export class MockFiatAdapter implements FiatSettlementPort {
   }
 
   async getHealth(): Promise<{ healthy: boolean }> {
+    requireCommercialPaymentProcess("Fiat settlement simulator");
     return { healthy: true };
   }
 }

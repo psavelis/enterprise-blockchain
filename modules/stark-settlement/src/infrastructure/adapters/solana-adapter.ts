@@ -117,6 +117,7 @@ export class SolanaDevnetAdapter implements SolanaSettlementPort {
     addresses: readonly string[],
     callback: (deposit: DepositEvent) => void,
   ): Promise<{ unsubscribe: () => void }> {
+    requireCommercialPaymentProcess("Solana settlement simulator");
     const subscriptionId = `sub-${this.subscriptionCounter++}`;
 
     this.subscriptions.set(subscriptionId, {
@@ -137,12 +138,14 @@ export class SolanaDevnetAdapter implements SolanaSettlementPort {
   }
 
   async getHealth(): Promise<{ healthy: boolean; slot: number }> {
+    requireCommercialPaymentProcess("Solana settlement simulator");
     // In production, this would call getSlot() RPC method
     const slot = Math.floor(Date.now() / 400);
     return { healthy: true, slot };
   }
 
   async getOrCreateLookupTable(addresses: readonly string[]): Promise<string> {
+    requireCommercialPaymentProcess("Solana settlement simulator");
     // In production, this would:
     // 1. Check if a lookup table with these addresses exists
     // 2. If not, create one using AddressLookupTableProgram
@@ -164,6 +167,7 @@ export class SolanaDevnetAdapter implements SolanaSettlementPort {
    * Simulate a deposit event (for testing).
    */
   simulateDeposit(address: string, amount: bigint, signature: string): void {
+    requireCommercialPaymentProcess("Solana settlement simulator");
     const event: DepositEvent = {
       eventId: this.clock.uuid(),
       assetType: "SOL",
@@ -246,14 +250,17 @@ export class MockSolanaAdapter implements SolanaSettlementPort {
     _addresses: readonly string[],
     _callback: (deposit: DepositEvent) => void,
   ): Promise<{ unsubscribe: () => void }> {
+    requireCommercialPaymentProcess("Solana settlement simulator");
     return { unsubscribe: () => {} };
   }
 
   async getHealth(): Promise<{ healthy: boolean; slot: number }> {
+    requireCommercialPaymentProcess("Solana settlement simulator");
     return { healthy: true, slot: this.slot };
   }
 
   async getOrCreateLookupTable(_addresses: readonly string[]): Promise<string> {
+    requireCommercialPaymentProcess("Solana settlement simulator");
     return "mock-lookup-table";
   }
 }
