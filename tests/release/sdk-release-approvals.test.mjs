@@ -290,3 +290,42 @@ test("protected SDK staging uses the same pinned crypto runtime as rehearsal", (
     ),
   );
 });
+
+test("SDK release and rehearsal pin all GitHub Actions to commit SHAs", (t) => {
+  const workflows = ["publish-library.yml", "staging-payment.yml"];
+  const pins = new Map();
+
+  for (const filename of workflows) {
+    const workflow = parse(
+      readFileSync(
+        new URL("../../.github/workflows/" + filename, import.meta.url),
+        "utf8",
+      ),
+    );
+    for (const [name, job] of Object.entries(workflow.jobs)) {
+      for (const step of [job, ...(job.steps ?? [])]) {
+        if (step.uses === undefined) continue;
+        const pin =
+          /^([A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)+)@([a-f0-9]{40})$/.exec(
+            step.uses,
+          );
+        assert.ok(
+          pin,
+          filename + "/" + name + " must pin " + step.uses + " to a commit SHA",
+        );
+        const [, action, revision] = pin;
+        if (pins.has(action))
+          assert.equal(
+            revision,
+            pins.get(action),
+            action +
+              " must use the same commit throughout SDK release and rehearsal",
+          );
+        pins.set(action, revision);
+      }
+    }
+  }
+  t.diagnostic(
+    "SDK release and rehearsal use reviewed GitHub Action commit pins",
+  );
+});

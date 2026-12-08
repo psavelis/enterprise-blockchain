@@ -32,6 +32,8 @@ GITHUB_REPOSITORY=psavelis/enterprise-blockchain GITHUB_REF=refs/heads/main \
 
 Protected staging uses the same digest-pinned Linux image as pull-request staging acceptance. Both workflows record the checked-out commit, Node build, OpenSSL verifier and provider list, curl, npm and kernel from that image. The protected job retains this record and the verified SDK installation receipt in `sdk-protected-staging-evidence`.
 
+The release and rehearsal workflows pin their GitHub Actions to full commit SHAs. When updating a pin, verify the commit and release tag in the upstream action repository, review the change and update the shared pins together. Retain the runner’s resolved action SHAs alongside the release commit and staging evidence. [GitHub Actions secure use](https://docs.github.com/en/actions/reference/security/secure-use)
+
 ## Prepare and sign the exact candidate
 
 1. Dispatch **Publish Library** on the approved upstream default branch. Leave **Dry run** enabled and both signing inputs empty. Download `sdk-signing-request` from the successful run, and record the run ID, commit, archive SHA-384 and enrolled fingerprint.

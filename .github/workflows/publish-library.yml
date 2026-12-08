@@ -30,10 +30,10 @@ jobs:
       contents: read
       actions: read
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: "24.18.0"
       - name: Check the release request inputs
@@ -56,7 +56,7 @@ jobs:
         run: |
           node scripts/sdk-release-approvals.mjs > "$RUNNER_TEMP/sdk-release-approvals.json"
           cat "$RUNNER_TEMP/sdk-release-approvals.json"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: sdk-release-approvals
           path: ${{ runner.temp }}/sdk-release-approvals.json
@@ -72,10 +72,10 @@ jobs:
       revision: ${{ steps.pack.outputs.revision }}
       sha384: ${{ steps.pack.outputs.sha384 }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: "24.18.0"
           cache: npm
@@ -107,14 +107,14 @@ jobs:
               .head_repository.full_name == $repo and
               .head_branch == $branch and .head_sha == $sha
             ' >/dev/null
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         if: inputs.request_run_id != ''
         with:
           name: sdk-signing-request
           path: ${{ runner.temp }}/sdk
           github-token: ${{ github.token }}
           run-id: ${{ inputs.request_run_id }}
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: sdk-release-input
           path: ${{ runner.temp }}/sdk
@@ -128,13 +128,13 @@ jobs:
       contents: read
       actions: read
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: "24.18.0"
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: sdk-release-input
           path: ${{ runner.temp }}/sdk
@@ -149,7 +149,7 @@ jobs:
           SDK_BUILT_SHA384: ${{ needs.build.outputs.sha384 }}
           SDK_RELEASE_SIGNER_SPKI: ${{ vars.SDK_RELEASE_SIGNER_SPKI }}
         run: node scripts/sdk-release.mjs prepare-signing "$RUNNER_TEMP/sdk"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: inputs.request_run_id == ''
         with:
           name: sdk-signing-request
@@ -161,7 +161,7 @@ jobs:
           SDK_RELEASE_SIGNER_SPKI: ${{ vars.SDK_RELEASE_SIGNER_SPKI }}
           SDK_RELEASE_SIGNATURE_BASE64: ${{ inputs.release_signature }}
         run: node scripts/sdk-release.mjs attach-signature "$RUNNER_TEMP/sdk"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: inputs.request_run_id != ''
         with:
           name: sdk-signed
@@ -183,10 +183,10 @@ jobs:
     outputs:
       sha384: ${{ steps.install.outputs.sha384 }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: sdk-signed
           path: ${{ runner.temp }}/sdk
@@ -215,7 +215,7 @@ jobs:
         run: |
           node scripts/sdk-release.mjs install "$RUNNER_TEMP/sdk" "$RUNNER_TEMP/verified-staging"
           node scripts/sdk-release.mjs verify-installed "$RUNNER_TEMP/sdk" "$RUNNER_TEMP/verified-staging" > "$RUNNER_TEMP/sdk-stage-evidence/verified-installation.json"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: sdk-protected-staging-evidence
           path: ${{ runner.temp }}/sdk-stage-evidence/
@@ -229,14 +229,14 @@ jobs:
       contents: read
       actions: read
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: "24.18.0"
           registry-url: https://registry.npmjs.org
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: sdk-signed
           path: ${{ runner.temp }}/sdk
@@ -268,13 +268,13 @@ jobs:
       contents: read
       actions: read
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: "24.18.0"
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: sdk-signed
           path: ${{ runner.temp }}/sdk
@@ -289,7 +289,7 @@ jobs:
         run: |
           node scripts/sdk-release.mjs verify-candidate "$RUNNER_TEMP/sdk" > "$RUNNER_TEMP/sdk-registry-verification.json"
           cat "$RUNNER_TEMP/sdk-registry-verification.json"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: sdk-registry-verification
           path: ${{ runner.temp }}/sdk-registry-verification.json
@@ -304,14 +304,14 @@ jobs:
       contents: read
       actions: read
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: "24.18.0"
           registry-url: https://registry.npmjs.org
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: sdk-signed
           path: ${{ runner.temp }}/sdk
@@ -329,7 +329,7 @@ jobs:
         run: |
           node scripts/sdk-release.mjs promote "$RUNNER_TEMP/sdk" > "$RUNNER_TEMP/sdk-promotion.json"
           cat "$RUNNER_TEMP/sdk-promotion.json"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: sdk-promotion
           path: ${{ runner.temp }}/sdk-promotion.json
