@@ -26,6 +26,15 @@ console.log(Buffer.from(sharedSecret).equals(decrypted)); // true
 
 ---
 
+## Upgrading from 1.x
+
+SDK 2.0 changes two public ledger operations in `@psavelis/enterprise-blockchain/stark-settlement`.
+
+- Pass the account owner's `spendingPublicKey` to `ledger.createAccount`. For existing accounts, bind the key to the recorded owner through your authenticated enrollment process before enabling debits.
+- Build the final `TransactionPayload` with the ledger ID, transaction ID, idempotency key and validity window. Sign the complete payload in the owner's signing component and pass `{ payload, signature }` to `ledger.submitTransaction`. Keep the signing secret in the owner's component.
+
+Custom persistence adapters must commit authorization, both balances and the proof atomically. The [STARK settlement example](#8-stark-settlement-layer) shows the commercial-profile API. For strict payments, follow the [external consumer migration guide](https://github.com/psavelis/enterprise-blockchain/blob/main/docs/security/sdk-production-readiness.md#migrate-external-consumers).
+
 ## Payment deployment
 
 The commercial payment examples use X25519 with ML-KEM-768 and ML-DSA-65. The opt-in strict staging profile uses ML-KEM-1024, ML-DSA-87, AES-256-GCM and SHA-384 with mutually authenticated TLS 1.3. Verify the signed archive from the approved revision and follow the installation and migration instructions before enabling settlement. The strict path refuses unqualified Fabric, Besu and Corda links. The Bitcoin, Solana and fiat adapters simulate settlement. [SDK migration](https://github.com/psavelis/enterprise-blockchain/blob/main/docs/security/sdk-production-readiness.md) · [Signed release instructions](https://github.com/psavelis/enterprise-blockchain/blob/main/docs/security/sdk-release-staging.md)

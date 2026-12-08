@@ -73,6 +73,8 @@ Keep the decision reference, effective date and accountable owner with the evide
 
 ## Migrate external consumers
 
+SDK 2.0 is the release candidate for upgrading from 1.x. The published 1.2.0 types accept account creation without a spending key and transaction submission with raw signing keys. SDK 2.0 requires an enrolled account spending key and a signature produced by the owner over the complete ledger payload. Review the [ledger API migration](../../packages/enterprise-blockchain/README.md#upgrading-from-1x) before changing the application lockfile. Update custom persistence adapters and verify retained accounts, retries and concurrent debits before enabling writes. [Semantic Versioning 2.0.0](https://semver.org/)
+
 ### Observed public consumer
 
 The public landing source at `debe9656e4f4807c0e5bc71db7f9a6986fb15bf3` declares the SDK range `^1.1.1` and locks it to `1.1.1`. The local migration removed the unused dependency from the site and built the corrected page. A separate clean example install verified the exact `1.3.0` archive above. Seven displayed examples compiled, and four ran as synthetic commercial-profile cases. The landing rollout and other consumer installations still need their owners’ evidence. [Public landing dependency lock](https://github.com/psavelis/enterprise-blockchain-landing/blob/debe9656e4f4807c0e5bc71db7f9a6986fb15bf3/package-lock.json)
