@@ -91,3 +91,17 @@ The repository's named follow-up owner is **@psavelis** under CODEOWNERS. The da
 NSA's December 2, 2026 advisory calls for an inventory, prioritization of hard-to-replace components and validated products. The TLS and PKIX profiles are Internet-Drafts. Revision 07 of the CNSA TLS profile references RFC 9846 as the base TLS 1.3 specification. The standalone ML-KEM-1024 TLS group is 0x0202 in the TLS working group draft. RFC 10024 specifies hybrid groups for transitional use. [NSA advisory](https://www.nsa.gov/Press-Room/Press-Releases-Statements/Press-Release-View/Article/4662430/nsa-advises-immediate-transition-to-post-quantum-cryptography-to-protect-nation/) · [NSA CNSA program](https://www.nsa.gov/Resources/CNSA-Suite/) · [TLS profile revision 07](https://datatracker.ietf.org/doc/draft-becker-cnsa2-tls-profile/07/) · [RFC 9846](https://www.rfc-editor.org/info/rfc9846/) · [PKIX profile revision 08](https://datatracker.ietf.org/doc/draft-jenkins-cnsa2-pkix-profile/08/) · [ML-KEM TLS revision 11](https://datatracker.ietf.org/doc/draft-ietf-tls-mlkem/11/) · [RFC 10024](https://www.rfc-editor.org/rfc/rfc10024.html)
 
 NIST CMVP certificate 5586 lists ML-DSA and ML-KEM under algorithm certificate A9077 for the OpenSSL FIPS Provider in its approved mode. The fixture uses Node's standard provider, Noble and a separate OpenSSL CLI. An operator must match its actual product, provider, operating environment and approved mode to the security policy. No deployment validation, product profile or exception identifier was supplied. [NIST CMVP certificate 5586](https://csrc.nist.gov/projects/cryptographic-module-validation-program/certificate/5586)
+
+## Rehearse the current TLS draft with the reference Node build
+
+The strict payment profile targets the current CNSA 2.0 TLS draft. Its standalone ML-KEM requirement calls for **illegal_parameter** when a ciphertext fails the ML-KEM input length check and **internal_error** for other decapsulation failures. Stock Node 24.18.0 and 24.23.0 terminate the connection but use **internal_error** for the length check. The reference patch checks the length before decapsulation and preserves the provider's implicit rejection behavior for ciphertexts of the expected length. [CNSA TLS profile §5](https://datatracker.ietf.org/doc/html/draft-becker-cnsa2-tls-profile-07#section-5) · [Standalone ML-KEM TLS §4.2](https://datatracker.ietf.org/doc/html/draft-ietf-tls-mlkem-11#section-4.2)
+
+Use the [Node.js v24.23.0 source release](https://nodejs.org/en/blog/release/v24.23.0), its build prerequisites, and a new build directory. The build script checks the archive digest from the release team's signed manifest, applies the reviewed patch, and prints the resulting executable's SHA-384. Rehearse the signed SDK with that executable and retain the runtime digest, platform, source revision, and accepted artifact digest together.
+
+```sh
+bash scripts/build-cnsa-reference-node.sh /path/to/node-v24.23.0.tar.xz /tmp/cnsa-reference-node
+PATH="/tmp/cnsa-reference-node/node-v24.23.0/out/Release:$PATH" \
+  SDK_TEST_OFFLINE_PROMOTION=1 npm run example:cnsa-payment-release
+```
+
+Record provider validation and deployment approval for the exact runtime used by the service. The reference build supplies engineering evidence for the SDK's tested path.
