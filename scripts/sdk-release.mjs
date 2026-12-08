@@ -475,8 +475,9 @@ function filesSha384(files) {
   );
 }
 
-function readLockedProvider(name, locked, scratch) {
-  const { version, integrity, resolved } = locked;
+function readLockedProvider(dependency, locked, scratch) {
+  // npm aliases resolve under the dependency name but retain the registry identity.
+  const { name = dependency, version, integrity, resolved } = locked;
   assert.match(integrity, /^sha512-[A-Za-z0-9+/]+={0,2}$/);
   assert.equal(new URL(resolved).origin, registry);
   const target = mkdtempSync(join(scratch, "provider-"));
@@ -497,11 +498,15 @@ function readLockedProvider(name, locked, scratch) {
     integrity,
     "Provider archive differs from source lock: " + name,
   );
-  run("tar", ["-xzf", "-", "--no-same-owner", "-C", target], target, {
-    input: bytes,
-    stdio: ["pipe", "ignore", "inherit"],
-  });
-  const unpacked = join(target, "package");
+  // npm strips the archive's outer directory, which need not be named package.
+  const unpacked = join(target, "unpacked");
+  mkdirSync(unpacked);
+  run(
+    "tar",
+    ["-xzf", "-", "--no-same-owner", "--strip-components=1", "-C", unpacked],
+    target,
+    { input: bytes, stdio: ["pipe", "ignore", "inherit"] },
+  );
   const digest = filesSha384(packageFiles(unpacked));
   return {
     receipt: { name, version, integrity, filesSha384: digest },
