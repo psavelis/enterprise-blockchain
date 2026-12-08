@@ -226,8 +226,9 @@ export function attachReleaseSignature(directory, publicKey, signature) {
   return manifest;
 }
 
-async function getRegistryResponse(url) {
+async function getRegistryResponse(url, headers) {
   const response = await fetch(url, {
+    headers,
     cache: "no-store",
     redirect: "error",
     signal: AbortSignal.timeout(30_000),
@@ -237,6 +238,17 @@ async function getRegistryResponse(url) {
     "Public npm registry returned HTTP " + response.status + " for " + url,
   );
   return response;
+}
+
+function verifyRegistryDistribution(metadata, version, tarball) {
+  assert.equal(metadata?.name, packageName, "Registry package mismatch");
+  assert.equal(metadata.version, version, "Registry version mismatch");
+  assert.equal(
+    metadata.dist?.tarball,
+    tarball,
+    "Unexpected registry tarball location",
+  );
+  return metadata.dist;
 }
 
 export async function verifyRegistry(directory, policy, stagedDigest) {
@@ -257,18 +269,16 @@ export async function verifyRegistry(directory, policy, stagedDigest) {
       registryPackage + "/" + encodeURIComponent(manifest.version),
     )
   ).json();
-  assert.equal(metadata.name, packageName, "Registry package mismatch");
-  assert.equal(metadata.version, manifest.version, "Registry version mismatch");
   const tarball =
     registry +
     "/" +
     packageName +
     "/-/" +
     manifest.filename.replace("psavelis-", "");
-  assert.equal(
-    metadata.dist?.tarball,
+  const distribution = verifyRegistryDistribution(
+    metadata,
+    manifest.version,
     tarball,
-    "Unexpected registry tarball location",
   );
   const bytes = Buffer.from(
     await (await getRegistryResponse(tarball)).arrayBuffer(),
@@ -285,12 +295,55 @@ export async function verifyRegistry(directory, policy, stagedDigest) {
   );
   const integrity = sha512Integrity(bytes);
   assert.equal(
-    metadata.dist.integrity,
+    distribution.integrity,
     integrity,
     "Registry SHA-512 integrity mismatch",
   );
 
   return { ...manifest, tarball, integrity };
+}
+
+async function readRegistryPackage() {
+  const response = await getRegistryResponse(registryPackage, {
+    Accept: "application/vnd.npm.install-v1+json",
+  });
+  const metadata = await response.json();
+  assert.equal(metadata?.name, packageName, "Registry package mismatch");
+  return metadata;
+}
+
+function registryTagVersion(metadata, tag) {
+  const version = metadata["dist-tags"]?.[tag];
+  assert.equal(
+    typeof version,
+    "string",
+    "Public npm " + tag + " tag is unavailable",
+  );
+  return version;
+}
+
+function verifyRegistryTag(metadata, tag, release) {
+  assert.equal(
+    registryTagVersion(metadata, tag),
+    release.version,
+    "Public npm " + tag + " tag does not resolve to the verified release",
+  );
+  const distribution = verifyRegistryDistribution(
+    metadata.versions?.[release.version],
+    release.version,
+    release.tarball,
+  );
+  assert.equal(
+    distribution.integrity,
+    release.integrity,
+    "Public npm " + tag + " SHA-512 integrity mismatch",
+  );
+}
+
+export async function verifyRegistryCandidate(directory, policy, stagedDigest) {
+  const release = await verifyRegistry(directory, policy, stagedDigest);
+  verifyRegistryTag(await readRegistryPackage(), candidateTag, release);
+  return { ...release, tag: candidateTag };
 }
 
 async function authorizeRegistryWrite(expectedRevision) {
@@ -347,31 +400,22 @@ export async function promoteLatest(
   );
   filenameFor(expectedLatest);
   const receipt = await verifyRegistry(directory, policy, stagedDigest);
-  async function latest() {
-    const distTags = (
-      await (await getRegistryResponse(registryPackage)).json()
-    )["dist-tags"];
-    assert.equal(
-      typeof distTags?.latest,
-      "string",
-      "Public npm latest tag is unavailable",
-    );
-    return distTags.latest;
-  }
-  const previousLatest = await latest();
+  const before = await readRegistryPackage();
+  const previousLatest = registryTagVersion(before, "latest");
   if (previousLatest !== receipt.version) {
     assert.equal(
       previousLatest,
       expectedLatest,
       "Public npm latest tag changed since release approval",
     );
+    verifyRegistryTag(before, candidateTag, receipt);
     await setLatest(receipt.version, receipt.revision);
-    assert.equal(
-      await latest(),
-      receipt.version,
-      "Public npm latest tag does not resolve to the verified release",
-    );
   }
+  verifyRegistryTag(
+    previousLatest === receipt.version ? before : await readRegistryPackage(),
+    "latest",
+    receipt,
+  );
   return { ...receipt, previousLatest, latest: receipt.version };
 }
 
@@ -1117,6 +1161,7 @@ async function main() {
       "promote",
       "dry-run",
       "verify-registry",
+      "verify-candidate",
       "verify-installed",
     ].includes(op),
     "Unknown release operation",
@@ -1136,14 +1181,17 @@ async function main() {
     console.log(JSON.stringify({ operation: op, ...receipt }));
     return;
   }
-  if (op === "verify-registry")
-    return verifyRegistry(
+  if (op === "verify-registry" || op === "verify-candidate") {
+    const verify =
+      op === "verify-candidate" ? verifyRegistryCandidate : verifyRegistry;
+    const receipt = await verify(
       directory,
       policy,
       process.env.SDK_STAGED_SHA384,
-    ).then((receipt) =>
-      console.log(JSON.stringify({ operation: op, ...receipt })),
     );
+    console.log(JSON.stringify({ operation: op, ...receipt }));
+    return;
+  }
   if (op === "promote")
     return promoteLatest(
       directory,

@@ -41,17 +41,19 @@ Protected staging uses the same digest-pinned Linux image as pull-request stagin
 
 ## Verify the registry copy before advancing the default tag
 
-The publish job uploads the exact verified archive under the `release-candidate` dist-tag. An explicit version or candidate-tag install can see those public bytes. The default `latest` tag is advanced only after the read-only registry job succeeds. That job uses the staging trust policy without the npm publishing credential. It fetches the exact version from the public registry, verifies its SHA-512 integrity, and compares its bytes to the independently verified ML-DSA-87 manifest and the staging SHA-384 receipt. Retain the `sdk-registry-verification` artifact with the signed pack and deployment record. If the version is temporarily unavailable, rerun the registry verification job after the registry reports it. A persistent absence or any mismatch holds downstream rollout for investigation.
+The publish job uploads the exact verified archive under the `release-candidate` dist-tag. An explicit version or candidate-tag install can see those public bytes. The default `latest` tag is advanced only after the read-only registry job succeeds. That job uses the staging trust policy without the npm publishing credential. It fetches the exact version from the public registry, verifies its SHA-512 integrity and compares its bytes to the independently verified ML-DSA-87 manifest and the staging SHA-384 receipt. The registry’s npm installation metadata must resolve `release-candidate` to that same version, tarball URL and SHA-512 integrity. Retain the `sdk-registry-verification` artifact with the signed pack and deployment record. If the version is temporarily unavailable, rerun the registry verification job after the registry reports it. A persistent absence or any mismatch holds downstream rollout for investigation.
 
 Set the `SDK_EXPECTED_LATEST` variable in the protected promotion environment to the current default version from the approved rollout record. The final job uses the independently provisioned promotion policy to recheck the public bytes, checks the approved predecessor, moves `latest`, and reads the tag back. Keep the registry and promotion receipts with the release record. Release workflows serialize their publication operations. Coordinate any other npm tag writers through the same release authority.
 
-If candidate publication completed before the job reported success, recover the signed artifact and staging digest from that run. Verify the already published version and resume from the approved promotion step with the same revision and separate environment policy. If npm takes time to serve the new tag, rerun promotion after propagation. An already verified, correctly tagged version is accepted without moving the tag again.
+If candidate publication completed before the job reported success, recover the signed artifact and staging digest from that run. Verify the already published version and resume from the approved promotion step with the same revision and separate environment policy. If npm takes time to serve the new tag, rerun promotion after propagation. Promotion rechecks the candidate tag before moving `latest`. Afterward, it verifies the version, tarball URL and integrity served to default installs. A retry checks the same metadata and keeps an already verified `latest` in place.
 
 An operator can rerun the check from the approved revision with the independently provisioned `SDK_RELEASE_POLICY` and `SDK_STAGED_SHA384` recorded by staging.
 
 ```sh
-node scripts/sdk-release.mjs verify-registry /path/to/signed-artifact
+node scripts/sdk-release.mjs verify-candidate /path/to/signed-artifact
 ```
+
+Use `verify-registry` to check the exact published version when a later release has moved the candidate tag.
 
 ## Exercise a local dry run
 

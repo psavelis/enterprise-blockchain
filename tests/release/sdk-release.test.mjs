@@ -25,6 +25,7 @@ import {
   verifyArtifact,
   verifyInstalledSdk,
   verifyRegistry,
+  verifyRegistryCandidate,
 } from "../../scripts/sdk-release.mjs";
 
 test("release verification uses independent trust and the exact staged bytes", async (t) => {
@@ -140,6 +141,8 @@ test("release verification uses independent trust and the exact staged bytes", a
   let registryBytes = active.bytes;
   let registryStatus = 200;
   let latest = "1.2.0";
+  let candidate = version;
+  let taggedMetadata = metadata;
   const github = "https://api.github.com/repos/psavelis/enterprise-blockchain";
   let branchHead = policy.revision;
   const fetchMock = t.mock.method(globalThis, "fetch", async (url, options) => {
@@ -168,7 +171,17 @@ test("release verification uses independent trust and the exact staged bytes", a
           custom_branch_policies: false,
         },
       });
-    if (url === distTagsUrl) return Response.json({ "dist-tags": { latest } });
+    if (url === distTagsUrl) {
+      assert.equal(
+        options.headers?.Accept,
+        "application/vnd.npm.install-v1+json",
+      );
+      return Response.json({
+        name: packageName,
+        "dist-tags": { latest, "release-candidate": candidate },
+        versions: { [version]: taggedMetadata },
+      });
+    }
     if (url === metadataUrl)
       return Response.json(metadata, { status: registryStatus });
     assert.equal(url, tarball);
@@ -208,6 +221,41 @@ test("release verification uses independent trust and the exact staged bytes", a
   metadata.dist.integrity =
     "sha512-" + createHash("sha512").update(active.bytes).digest("base64");
   const staged = active.manifest.sha384;
+  const checkCandidate = () => verifyRegistryCandidate(first, policy, staged);
+  assert.deepEqual(await checkCandidate(), {
+    ...active.manifest,
+    tarball,
+    integrity: metadata.dist.integrity,
+    tag: "release-candidate",
+  });
+  candidate = undefined;
+  await assert.rejects(
+    checkCandidate(),
+    /release-candidate tag is unavailable/,
+  );
+  candidate = "1.2.0";
+  await assert.rejects(
+    checkCandidate(),
+    /release-candidate tag does not resolve/,
+  );
+  candidate = version;
+  taggedMetadata = {
+    ...metadata,
+    dist: { ...metadata.dist, integrity: "sha512-conflict" },
+  };
+  await assert.rejects(
+    checkCandidate(),
+    /release-candidate SHA-512 integrity mismatch/,
+  );
+  taggedMetadata = {
+    ...metadata,
+    dist: { ...metadata.dist, tarball: "https://example.test/other.tgz" },
+  };
+  await assert.rejects(
+    checkCandidate(),
+    /Unexpected registry tarball location/,
+  );
+  taggedMetadata = metadata;
   // Capture registry mutations without letting the fixture invoke real npm.
   const shimDirectory = join(scratch, "registry-shim");
   const mutations = join(scratch, "registry-mutations.txt");
@@ -271,6 +319,13 @@ test("release verification uses independent trust and the exact staged bytes", a
   );
   assert.deepEqual(tagWrites, []);
   registryBytes = active.bytes;
+  candidate = "1.2.0";
+  await assert.rejects(
+    promoteLatest(first, policy, staged, "1.2.0", setLatest),
+    /release-candidate tag does not resolve/,
+  );
+  assert.deepEqual(tagWrites, []);
+  candidate = version;
   await assert.rejects(
     promoteLatest(first, policy, staged, "1.2.0", () => {}),
     /does not resolve to the verified release/,
@@ -285,8 +340,32 @@ test("release verification uses independent trust and the exact staged bytes", a
   assert.equal(promoted.previousLatest, "1.2.0");
   assert.equal(promoted.latest, version);
   assert.deepEqual(tagWrites, [version]);
+  candidate = "1.2.0";
   await promoteLatest(first, policy, staged, "1.2.0", setLatest);
   assert.deepEqual(tagWrites, [version]);
+  taggedMetadata = {
+    ...metadata,
+    dist: { ...metadata.dist, integrity: "sha512-conflict" },
+  };
+  await assert.rejects(
+    promoteLatest(first, policy, staged, "1.2.0", setLatest),
+    /latest SHA-512 integrity mismatch/,
+  );
+  assert.deepEqual(tagWrites, [version]);
+  latest = "1.2.0";
+  candidate = version;
+  taggedMetadata = metadata;
+  await assert.rejects(
+    promoteLatest(first, policy, staged, "1.2.0", (next) => {
+      setLatest(next);
+      taggedMetadata = undefined;
+    }),
+    /Registry package mismatch/,
+  );
+  assert.deepEqual(tagWrites, [version, version]);
+  t.diagnostic(
+    "Public npm release-candidate and latest metadata must agree with the verified SDK archive",
+  );
 
   const archive = join(first, filename),
     tampered = Buffer.from(active.bytes);

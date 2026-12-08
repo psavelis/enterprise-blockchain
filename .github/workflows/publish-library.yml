@@ -282,12 +282,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: node scripts/sdk-release-approvals.mjs
-      - name: Verify public registry bytes with staging trust
+      - name: Verify public registry bytes and release-candidate with staging trust
         env:
           SDK_RELEASE_POLICY: ${{ vars.SDK_RELEASE_POLICY }}
           SDK_STAGED_SHA384: ${{ needs.stage.outputs.sha384 }}
         run: |
-          node scripts/sdk-release.mjs verify-registry "$RUNNER_TEMP/sdk" > "$RUNNER_TEMP/sdk-registry-verification.json"
+          node scripts/sdk-release.mjs verify-candidate "$RUNNER_TEMP/sdk" > "$RUNNER_TEMP/sdk-registry-verification.json"
           cat "$RUNNER_TEMP/sdk-registry-verification.json"
       - uses: actions/upload-artifact@v4
         with:
@@ -319,7 +319,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: node scripts/sdk-release-approvals.mjs
-      - name: Reverify the public tarball and advance npm latest
+      - name: Reverify the public candidate, advance npm latest and verify its resolution
         env:
           SDK_RELEASE_POLICY: ${{ vars.SDK_RELEASE_POLICY }}
           SDK_STAGED_SHA384: ${{ needs.stage.outputs.sha384 }}
