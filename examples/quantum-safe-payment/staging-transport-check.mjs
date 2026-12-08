@@ -1,5 +1,12 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer } from "node:tls";
@@ -52,8 +59,16 @@ const operatorDetail = "Synthetic receiver decline";
 try {
   const { sender, ingressInbound, ingressOutbound, receiver, openssl } =
     createTestPaymentHops(directory);
+  const receiverVerifierPath = join(directory, "receiver-verifier");
+  symlinkSync(receiver.certificateVerifier.executable, receiverVerifierPath);
   const backend = await startStrictPaymentReceiver(
-    receiver,
+    {
+      ...receiver,
+      certificateVerifier: {
+        ...receiver.certificateVerifier,
+        executable: receiverVerifierPath,
+      },
+    },
     async (payload) => {
       assert.equal(payload.beneficiary, "NOVA-EUR-CLEARING-001");
       if (!accept) throw new Error(operatorDetail);
@@ -74,6 +89,24 @@ try {
   await assert.rejects(
     sendStrictPayment({ ...sender, runtimeSha384: undefined }, {}),
     /requires an approved Node executable SHA-384/,
+  );
+  await assert.rejects(
+    startStrictPaymentReceiver(
+      {
+        ...receiver,
+        certificateVerifier: {
+          ...receiver.certificateVerifier,
+          sha384: "0".repeat(96),
+        },
+      },
+      async () =>
+        assert.fail("An unapproved certificate verifier must not start"),
+    ),
+    /certificate verifier differs from the approved executable/,
+  );
+  await assert.rejects(
+    sendStrictPayment({ ...sender, certificateVerifier: undefined }, {}),
+    /requires an approved certificate verifier path and SHA-384/,
   );
   assert.equal(posted, 0);
   const proxy = await startStrictPaymentIngress(
@@ -209,15 +242,27 @@ try {
     if (oldConfig === undefined) delete process.env.OPENSSL_CONF;
     else process.env.OPENSSL_CONF = oldConfig;
   }
-  const validator = process.env.PAYMENT_OPENSSL;
-  process.env.PAYMENT_OPENSSL = join(directory, "unsupported-provider");
+  await refused("unavailable verification provider", () =>
+    sendStrictPayment(
+      {
+        ...sender,
+        certificateVerifier: {
+          ...sender.certificateVerifier,
+          executable: join(directory, "missing-verifier"),
+        },
+      },
+      payload,
+    ),
+  );
+  unlinkSync(receiverVerifierPath);
+  writeFileSync(receiverVerifierPath, "changed verifier bytes");
   try {
-    await refused("unavailable verification provider", () =>
+    await refused("certificate verifier changed after listener startup", () =>
       sendStrictPayment(sender, payload),
     );
   } finally {
-    if (validator === undefined) delete process.env.PAYMENT_OPENSSL;
-    else process.env.PAYMENT_OPENSSL = validator;
+    unlinkSync(receiverVerifierPath);
+    symlinkSync(receiver.certificateVerifier.executable, receiverVerifierPath);
   }
   for (const options of [
     { ecdhCurve: "MLKEM768", ciphers: "TLS_AES_256_GCM_SHA384" },

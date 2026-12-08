@@ -2,9 +2,16 @@ import { X509Certificate, constants, createHash } from "node:crypto";
 import { execFile } from "node:child_process";
 import { once } from "node:events";
 import { createReadStream, readFileSync } from "node:fs";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  mkdtemp,
+  readFile,
+  realpath,
+  rm,
+  stat,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
 import {
   connect,
   createServer,
@@ -27,6 +34,8 @@ export interface StrictPaymentHop {
   crlSha384File: string;
   /** SHA-384 of the Node executable approved for this hop by the operator. */
   runtimeSha384: string;
+  /** Independently approved OpenSSL CLI for certificate and revocation status. */
+  certificateVerifier: Readonly<{ executable: string; sha384: string }>;
 }
 
 export const MAX_PAYMENT_BYTES = 256 * 1024;
@@ -41,7 +50,6 @@ const strictTls = {
   secureOptions: constants.SSL_OP_NO_TICKET,
 } satisfies SecureContextOptions;
 const deadlineMs = 15000;
-const openssl = () => process.env.PAYMENT_OPENSSL ?? "openssl";
 const refusalDiagnostics = new WeakMap<Error, string>();
 let runtimeDigest: Promise<string> | undefined;
 
@@ -86,9 +94,9 @@ async function verifyApprovedCrl(path: string, digest: string, issuer: string) {
   );
 }
 
-async function measureRuntimeDigest() {
+async function measureExecutableDigest(path: string) {
   const hash = createHash("sha384");
-  const bytes = createReadStream(process.execPath) as AsyncIterable<Buffer>;
+  const bytes = createReadStream(path) as AsyncIterable<Buffer>;
   for await (const chunk of bytes) hash.update(chunk);
   return hash.digest("hex");
 }
@@ -99,16 +107,52 @@ async function verifyRuntimeDigest(approved: string) {
       "Strict payment TLS requires an approved Node executable SHA-384",
     );
 
-  runtimeDigest ??= measureRuntimeDigest().catch((cause: unknown) => {
-    runtimeDigest = undefined;
-    throw paymentRefusal("Could not measure the strict payment TLS runtime", {
-      cause,
-    });
-  });
+  runtimeDigest ??= measureExecutableDigest(process.execPath).catch(
+    (cause: unknown) => {
+      runtimeDigest = undefined;
+      throw paymentRefusal("Could not measure the strict payment TLS runtime", {
+        cause,
+      });
+    },
+  );
   if ((await runtimeDigest) !== approved)
     throw paymentRefusal(
       "Strict payment TLS runtime differs from the approved Node executable",
     );
+}
+
+async function verifyCertificateVerifier(
+  verifier: StrictPaymentHop["certificateVerifier"],
+) {
+  const { executable, sha384: approved } = verifier;
+  if (
+    typeof executable !== "string" ||
+    !isAbsolute(executable) ||
+    typeof approved !== "string" ||
+    !/^[0-9a-f]{96}$/.test(approved)
+  ) {
+    throw paymentRefusal(
+      "Strict payment TLS requires an approved certificate verifier path and SHA-384",
+    );
+  }
+
+  let path: string;
+  let digest: string;
+  try {
+    path = await realpath(executable);
+    if (!(await stat(path)).isFile())
+      throw new Error("Certificate verifier must be a regular file");
+    digest = await measureExecutableDigest(path);
+  } catch (cause) {
+    throw paymentRefusal("Could not measure the strict certificate verifier", {
+      cause,
+    });
+  }
+  if (digest !== approved)
+    throw paymentRefusal(
+      "Strict certificate verifier differs from the approved executable",
+    );
+  return path;
 }
 
 async function credentials(hop: StrictPaymentHop) {
@@ -127,6 +171,8 @@ async function credentials(hop: StrictPaymentHop) {
     throw paymentRefusal("Strict payment requires a CRL approval file");
   requirePaymentTlsRuntime("Strict", strictTls);
   await verifyRuntimeDigest(hop.runtimeSha384);
+  const verifier = { ...hop.certificateVerifier };
+  await verifyCertificateVerifier(verifier);
   const ca = readFileSync(hop.caFile, "utf8");
   const cert = readFileSync(hop.certFile, "utf8");
   // This deployment profile uses one direct issuer per hop. A chain with an
@@ -155,13 +201,14 @@ async function credentials(hop: StrictPaymentHop) {
     key: readFileSync(hop.keyFile),
     ...strictTls,
   };
-  return { anchor, context };
+  return { anchor, context, verifier };
 }
 
 async function verifyPeer(
   socket: TLSSocket,
   hop: StrictPaymentHop,
   anchor: X509Certificate,
+  verifier: StrictPaymentHop["certificateVerifier"],
   purpose: "sslclient" | "sslserver",
 ) {
   const peer = socket.getPeerX509Certificate();
@@ -195,6 +242,7 @@ async function verifyPeer(
   const crlSha384 = sha384(crl);
   const anchorSha384 = sha384(anchor.raw);
   await verifyApprovedCrl(hop.crlSha384File, crlSha384, anchorSha384);
+  const verifierPath = await verifyCertificateVerifier(verifier);
   const directory = await mkdtemp(join(tmpdir(), "payment-trust-"));
   try {
     // Verify the exact anchor and CRL reported in the audit event. The operator
@@ -205,7 +253,7 @@ async function verifyPeer(
     await writeFile(crlFile, crl, { mode: 0o600 });
     await new Promise<void>((resolve, reject) => {
       const child = execFile(
-        openssl(),
+        verifierPath,
         [
           "verify",
           "-trusted",
@@ -257,6 +305,7 @@ async function verifyPeer(
       runtime: process.version,
       runtimeSha384: hop.runtimeSha384,
       openssl: process.versions.openssl,
+      certificateVerifierSha384: verifier.sha384,
       profile: hop.profile,
       protocol: socket.getProtocol(),
       group,
@@ -329,7 +378,7 @@ export async function sendStrictPayment(
   envelope: unknown,
 ): Promise<unknown> {
   const frame = encodeFrame(envelope);
-  const { anchor, context } = await credentials(hop);
+  const { anchor, context, verifier } = await credentials(hop);
   const socket = connect({
     ...context,
     host: hop.host,
@@ -340,7 +389,7 @@ export async function sendStrictPayment(
   deadline(socket);
   try {
     await once(socket, "secureConnect");
-    await verifyPeer(socket, hop, anchor, "sslserver");
+    await verifyPeer(socket, hop, anchor, verifier, "sslserver");
     socket.write(frame);
     return await readFrame(socket);
   } finally {
@@ -353,7 +402,7 @@ export async function startStrictPaymentReceiver(
   hop: StrictPaymentHop,
   receive: (envelope: unknown) => Promise<unknown>,
 ) {
-  const { anchor, context } = await credentials(hop);
+  const { anchor, context, verifier } = await credentials(hop);
   const server = createServer(
     {
       ...context,
@@ -365,7 +414,7 @@ export async function startStrictPaymentReceiver(
       deadline(socket);
       void (async () => {
         try {
-          await verifyPeer(socket, hop, anchor, "sslclient");
+          await verifyPeer(socket, hop, anchor, verifier, "sslclient");
           const payload = await readFrame(socket);
           socket.end(encodeFrame(await receive(payload)));
         } catch (error) {
