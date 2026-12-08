@@ -769,13 +769,53 @@ test("officer attestation retirement survives signed roster restore", async (t) 
   }
 });
 
-test("restore and receiver admission authenticate the signed recovery journals", async (t) => {
+test("restore and receiver admission authenticate and reconcile the recovery journals", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "pay-recovery-journals-"));
   const fx = await testCustody(dir);
   try {
     const registrar = readFileSync(join(dir, "registrar.pub"));
     const original = join(dir, "original.sqlite");
-    await createStagingBackup(fx.file, original, registrar);
+    for (const nonce of ["z-first-posting", "a-second-posting"]) {
+      const instruction = { ...fx.instruction, nonce };
+      const wire = createStagingEnvelope(fx.store, fx.provider("sender"), {
+        instruction,
+        approvals: fx.officers.map((officer) =>
+          signStagingApproval(fx.store, fx.provider(officer), instruction),
+        ),
+      });
+      receiveStagingEnvelope(fx.store, fx.provider("receiver"), "sender", wire);
+    }
+    assert.equal(
+      fx.store.balance(fx.instruction.beneficiary),
+      2 * fx.instruction.cents,
+    );
+    const originalDigest = await createStagingBackup(
+      fx.file,
+      original,
+      registrar,
+    );
+    const originalState = readStagingRecoveryStateSha384(fx.file, registrar);
+    const restored = join(dir, "reconstructed.sqlite");
+    await restoreStagingBackup(
+      original,
+      restored,
+      registrar,
+      originalDigest,
+      originalState,
+    );
+    const recovered = new StagingStore(restored, registrar);
+    try {
+      recovered.activateReceiver({
+        generation: 100,
+        stateSha384: originalState,
+      });
+      assert.equal(
+        recovered.balance(fx.instruction.beneficiary),
+        2 * fx.instruction.cents,
+      );
+    } finally {
+      recovered.close();
+    }
     const cases = [
       {
         name: "bank-signature",
@@ -803,6 +843,42 @@ test("restore and receiver admission authenticate the signed recovery journals",
           "UPDATE st_account SET owner='different-owner' WHERE id='sender'",
         error: /Account journal metadata differs from its signed opening/,
       },
+      {
+        name: "balance",
+        change: "UPDATE st_account SET cents=cents+1 WHERE id='eur-clearing'",
+        error:
+          /Recovery balance differs from signed openings and recorded postings/,
+      },
+      {
+        name: "missing-posting",
+        change: "DELETE FROM st_posting WHERE nonce='z-first-posting'",
+        error:
+          /Recovery balance differs from signed openings and recorded postings/,
+      },
+      {
+        name: "receipt",
+        change:
+          "UPDATE st_posting SET receipt='' WHERE nonce='a-second-posting'",
+        error: /Recovery posting differs from its canonical order or receipt/,
+      },
+      {
+        name: "nonce",
+        change:
+          "UPDATE st_posting SET nonce='different-posting' WHERE nonce='z-first-posting'",
+        error: /Recovery posting differs from its canonical order or receipt/,
+      },
+      {
+        name: "order-encoding",
+        change:
+          "UPDATE st_posting SET order_bytes=order_bytes || ' ' WHERE nonce='z-first-posting'",
+        error: /Recovery posting differs from its canonical order or receipt/,
+      },
+      {
+        name: "unknown-roster",
+        change:
+          "UPDATE st_posting SET policy_revision=99 WHERE nonce='a-second-posting'",
+        error: /Recovery posting references an unknown approval policy/,
+      },
     ];
     const key = {
       id: "synthetic-recovery-key",
@@ -829,7 +905,7 @@ test("restore and receiver admission authenticate the signed recovery journals",
       } finally {
         damaged.close();
       }
-      // Bind the exact fixture bytes and state to exercise signature checks independently.
+      // Approve the exact fixture bytes and state to exercise journal checks independently.
       const approved = readStagingRecoveryStateSha384(database, registrar);
       const digest = createHash("sha384")
         .update(readFileSync(database))
@@ -863,8 +939,8 @@ test("restore and receiver admission authenticate the signed recovery journals",
         store.close();
       }
       assert.deepEqual(writerFence(database), previousFence);
-      if (name === "roster-signature") {
-        const encrypted = join(dir, "invalid-roster.archive");
+      if (name === "roster-signature" || name === "balance") {
+        const encrypted = join(dir, name + ".archive");
         const encryptedDigest = await createEncryptedStagingBackup(
           database,
           encrypted,
@@ -890,7 +966,7 @@ test("restore and receiver admission authenticate the signed recovery journals",
       false,
     );
     t.diagnostic(
-      "Signed bank, officer and opening journals verified before restore publication and writer admission",
+      "Signed authority journals and reconciled posting balances required before restore publication and writer admission",
     );
   } finally {
     fx.close();

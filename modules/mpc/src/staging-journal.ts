@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import type { DatabaseSync, StatementSync } from "node:sqlite";
 import { BankKeyDirectory, type BankKeyRecord } from "./bank-keys.js";
+import { paymentOrderBytes, type PaymentOrder } from "./committee-ledger.js";
 import { ML_DSA_SIZES, MlDsaSigner } from "./dsa.js";
 import type {
   ManagedCustodyIdentity,
@@ -25,6 +26,8 @@ export const stagingPolicyJournalQuery =
   "SELECT revision,document,signature FROM st_policy ORDER BY revision";
 export const stagingAccountJournalQuery =
   "SELECT id,owner,cents,opening,signature FROM st_account ORDER BY id COLLATE BINARY";
+export const stagingPostingJournalQuery =
+  "SELECT nonce,receipt,order_bytes,policy_revision,approvals FROM st_posting ORDER BY nonce COLLATE BINARY";
 
 export const STAGING_PROFILE = "cnsa-2.0" as const;
 const dsa = new MlDsaSigner();
@@ -217,7 +220,48 @@ export function verifyStagingOpening(
     throw new Error("Untrusted account opening");
 }
 
-/** Verify authority records in the caller's consistent SQLite transaction. */
+function readRecordedPaymentOrder(value: string): PaymentOrder {
+  const fields: unknown = JSON.parse(value);
+  if (!Array.isArray(fields) || fields.length !== 13)
+    throw new Error("Invalid recorded payment order");
+  const orderFields: readonly unknown[] = fields;
+  const [
+    ,
+    ,
+    ,
+    ,
+    ,
+    ,
+    instructionHash,
+    source,
+    beneficiary,
+    currency,
+    cents,
+    nonce,
+    expiresAt,
+  ] = orderFields;
+  if (
+    typeof instructionHash !== "string" ||
+    typeof source !== "string" ||
+    typeof beneficiary !== "string" ||
+    currency !== "EUR" ||
+    typeof cents !== "number" ||
+    typeof nonce !== "string" ||
+    typeof expiresAt !== "number"
+  )
+    throw new Error("Invalid recorded payment order");
+  return {
+    instructionHash,
+    source,
+    beneficiary,
+    currency,
+    cents,
+    nonce,
+    expiresAt,
+  };
+}
+
+/** Verify authority records and reconcile accounts in a consistent SQLite transaction. */
 export function verifyStagingJournals(
   database: DatabaseSync,
   registrar: Uint8Array,
@@ -227,13 +271,15 @@ export function verifyStagingJournals(
     registrar,
   );
   // An authentic historical roster can remain unavailable for operations.
-  readStagingPolicyHistory(
+  const { policy } = readStagingPolicyHistory(
     database.prepare(stagingPolicyJournalQuery),
     registrar,
   );
-  for (const row of stagingJournalRows(
-    database.prepare(stagingAccountJournalQuery),
-  )) {
+  const latestRevision = policy?.revision ?? 0;
+  const balances = new Map<string, { recorded: bigint; reconciled: bigint }>();
+  const accounts = database.prepare(stagingAccountJournalQuery);
+  accounts.setReadBigInts(true);
+  for (const row of stagingJournalRows(accounts)) {
     const opening = String(row.opening);
     const fields: unknown = JSON.parse(opening);
     if (!Array.isArray(fields))
@@ -254,5 +300,50 @@ export function verifyStagingJournals(
     if (bytes.toString() !== opening)
       throw new Error("Invalid signed account opening encoding");
     verifyStagingOpening(bytes, String(row.signature), registrar);
+    if (
+      typeof row.cents !== "bigint" ||
+      row.cents < 0n ||
+      row.cents > BigInt(Number.MAX_SAFE_INTEGER)
+    )
+      throw new Error("Invalid recorded account balance");
+    balances.set(id, { recorded: row.cents, reconciled: BigInt(cents) });
+  }
+
+  // Nonce order is deterministic for commitments, independent of settlement order.
+  for (const row of stagingJournalRows(
+    database.prepare(stagingPostingJournalQuery),
+  )) {
+    if (typeof row.order_bytes !== "string")
+      throw new Error("Invalid recorded payment order");
+    const order = readRecordedPaymentOrder(row.order_bytes);
+    const bytes = paymentOrderBytes(order, STAGING_PROFILE);
+    if (
+      bytes.toString() !== row.order_bytes ||
+      order.nonce !== row.nonce ||
+      createHash("sha384").update(bytes).digest("hex") !== row.receipt
+    )
+      throw new Error(
+        "Recovery posting differs from its canonical order or receipt",
+      );
+    if (
+      typeof row.policy_revision !== "number" ||
+      !Number.isSafeInteger(row.policy_revision) ||
+      row.policy_revision < 1 ||
+      row.policy_revision > latestRevision
+    )
+      throw new Error("Recovery posting references an unknown approval policy");
+    const source = balances.get(order.source);
+    const beneficiary = balances.get(order.beneficiary);
+    if (!source || !beneficiary)
+      throw new Error("Recovery posting references an unknown account");
+    const cents = BigInt(order.cents);
+    source.reconciled -= cents;
+    beneficiary.reconciled += cents;
+  }
+  for (const { recorded, reconciled } of balances.values()) {
+    if (recorded !== reconciled)
+      throw new Error(
+        "Recovery balance differs from signed openings and recorded postings",
+      );
   }
 }

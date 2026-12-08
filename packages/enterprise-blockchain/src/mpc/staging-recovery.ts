@@ -31,6 +31,7 @@ import {
   stagingBankJournalQuery,
   stagingJournalRows,
   stagingPolicyJournalQuery,
+  stagingPostingJournalQuery,
   verifyStagingJournals,
 } from "./staging-journal.js";
 
@@ -136,10 +137,7 @@ const recoveryStateTables = [
   ["enrollments", stagingBankJournalQuery],
   ["rosters", stagingPolicyJournalQuery],
   ["accounts", stagingAccountJournalQuery],
-  [
-    "postings",
-    "SELECT nonce,receipt,order_bytes,policy_revision,approvals FROM st_posting ORDER BY nonce COLLATE BINARY",
-  ],
+  ["postings", stagingPostingJournalQuery],
 ] as const;
 
 function encodeStateValue(value: SQLOutputValue) {
