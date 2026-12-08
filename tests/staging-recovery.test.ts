@@ -775,19 +775,26 @@ test("restore and receiver admission authenticate and reconcile the recovery jou
   try {
     const registrar = readFileSync(join(dir, "registrar.pub"));
     const original = join(dir, "original.sqlite");
-    for (const nonce of ["z-first-posting", "a-second-posting"]) {
+    const post = (nonce: string, members: string[]) => {
       const instruction = { ...fx.instruction, nonce };
       const wire = createStagingEnvelope(fx.store, fx.provider("sender"), {
         instruction,
-        approvals: fx.officers.map((officer) =>
+        approvals: members.map((officer) =>
           signStagingApproval(fx.store, fx.provider(officer), instruction),
         ),
       });
       receiveStagingEnvelope(fx.store, fx.provider("receiver"), "sender", wire);
-    }
+    };
+    post("z-first-posting", fx.officers);
+    post("a-second-posting", fx.officers);
+    await fx.rotateAttestation("risk");
+    fx.enroll(fx.key("audit"), 2, true);
+    const replacement = ["risk", "payments", "replacement"];
+    fx.rotate(replacement, 2);
+    post("m-after-rotation", replacement);
     assert.equal(
       fx.store.balance(fx.instruction.beneficiary),
-      2 * fx.instruction.cents,
+      3 * fx.instruction.cents,
     );
     const originalDigest = await createStagingBackup(
       fx.file,
@@ -811,7 +818,7 @@ test("restore and receiver admission authenticate and reconcile the recovery jou
       });
       assert.equal(
         recovered.balance(fx.instruction.beneficiary),
-        2 * fx.instruction.cents,
+        3 * fx.instruction.cents,
       );
     } finally {
       recovered.close();
@@ -879,6 +886,38 @@ test("restore and receiver admission authenticate and reconcile the recovery jou
           "UPDATE st_posting SET policy_revision=99 WHERE nonce='a-second-posting'",
         error: /Recovery posting references an unknown approval policy/,
       },
+      {
+        name: "missing-approvals",
+        change:
+          "UPDATE st_posting SET approvals='[]' WHERE nonce='z-first-posting'",
+        error: /Recovery posting requires three independent approvals/,
+      },
+      {
+        name: "duplicate-approval",
+        change: `UPDATE st_posting SET approvals=json_set(approvals,'$[1]',json_extract(approvals,'$[0]')) WHERE nonce='z-first-posting'`,
+        error: /Recovery officer approval refused/,
+      },
+      {
+        name: "approval-signature",
+        change: `UPDATE st_posting SET approvals=json_set(approvals,'$[0].signature','') WHERE nonce='z-first-posting'`,
+        error: /Recovery officer approval refused/,
+      },
+      {
+        name: "custody-receipt",
+        change: `UPDATE st_posting SET approvals=json_remove(approvals,'$[0].custodyReceipt') WHERE nonce='z-first-posting'`,
+        error: /Recovery officer approval refused/,
+      },
+      {
+        name: "wrong-order-approval",
+        change: `UPDATE st_posting SET approvals=(SELECT approvals FROM st_posting WHERE nonce='a-second-posting') WHERE nonce='z-first-posting'`,
+        error: /Recovery officer approval refused/,
+      },
+      {
+        name: "wrong-policy-approval",
+        change:
+          "UPDATE st_posting SET policy_revision=2 WHERE nonce='z-first-posting'",
+        error: /Recovery officer approval refused/,
+      },
     ];
     const key = {
       id: "synthetic-recovery-key",
@@ -939,7 +978,7 @@ test("restore and receiver admission authenticate and reconcile the recovery jou
         store.close();
       }
       assert.deepEqual(writerFence(database), previousFence);
-      if (name === "roster-signature" || name === "balance") {
+      if (["roster-signature", "balance", "custody-receipt"].includes(name)) {
         const encrypted = join(dir, name + ".archive");
         const encryptedDigest = await createEncryptedStagingBackup(
           database,
@@ -966,7 +1005,7 @@ test("restore and receiver admission authenticate and reconcile the recovery jou
       false,
     );
     t.diagnostic(
-      "Signed authority journals and reconciled posting balances required before restore publication and writer admission",
+      "Historical officer approvals and reconciled balances verified before restore and writer admission",
     );
   } finally {
     fx.close();

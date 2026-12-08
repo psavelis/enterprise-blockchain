@@ -18,6 +18,7 @@ import type {
 } from "./staging-custody.js";
 import {
   advanceOfficerAttestations,
+  encodeStagingApproval,
   readStagingBankDirectory,
   readStagingPolicyHistory,
   stagingAccountBytes,
@@ -28,13 +29,13 @@ import {
   verifyStagingJournals,
   verifyStagingOpening,
   verifyStagingPolicy,
-  encodeStagingPolicy,
   type StagingAccount,
   type StagingOfficer,
   type StagingPolicy,
 } from "./staging-journal.js";
 
 export {
+  encodeStagingApproval,
   encodeStagingPolicy,
   stagingAccountBytes,
   stagingOfficerTrust,
@@ -190,22 +191,6 @@ function signStagingReceipt(
     throw new Error("Invalid settlement receipt signature");
   directory.resolve(provider.subject, "settlement-receipt", key.handle);
   return { ...proof, signature: Buffer.from(signature).toString("base64") };
-}
-
-export function encodeStagingApproval(
-  p: StagingPolicy,
-  m: StagingOfficer,
-  order: PaymentOrder,
-) {
-  return Buffer.from(
-    JSON.stringify([
-      "bank-staging-approval/v1",
-      encodeStagingPolicy(p).toString("base64"),
-      m.subject,
-      m.handle,
-      paymentOrderBytes(order, STAGING_PROFILE).toString("base64"),
-    ]),
-  );
 }
 
 export interface StagingReceiverAdmission {

@@ -115,12 +115,16 @@ export function verifyManagedOfficerSignature(
   key: Readonly<BankKeyRecord>,
   input: Uint8Array,
   encoded: unknown,
-  receipt: ManagedCustodyReceipt | undefined,
+  receipt: unknown,
 ): boolean {
   const signature = signatureBytes(encoded);
   if (
     !signature ||
-    typeof receipt?.nonce !== "string" ||
+    !receipt ||
+    typeof receipt !== "object" ||
+    !("nonce" in receipt) ||
+    !("signature" in receipt) ||
+    typeof receipt.nonce !== "string" ||
     !/^[a-f0-9]{64}$/.test(receipt.nonce)
   )
     return false;

@@ -3,9 +3,10 @@ import type { DatabaseSync, StatementSync } from "node:sqlite";
 import { BankKeyDirectory, type BankKeyRecord } from "./bank-keys.js";
 import { paymentOrderBytes, type PaymentOrder } from "./committee-ledger.js";
 import { ML_DSA_SIZES, MlDsaSigner } from "./dsa.js";
-import type {
-  ManagedCustodyIdentity,
-  ManagedCustodyTrust,
+import {
+  verifyManagedOfficerSignature,
+  type ManagedCustodyIdentity,
+  type ManagedCustodyTrust,
 } from "./managed-custody-evidence.js";
 
 // Older Node SQLite iterators can outlive a statement with no strong reference.
@@ -116,6 +117,22 @@ export function encodeStagingPolicy(p: StagingPolicy) {
     ]),
   );
 }
+export function encodeStagingApproval(
+  p: StagingPolicy,
+  m: StagingOfficer,
+  order: PaymentOrder,
+) {
+  return Buffer.from(
+    JSON.stringify([
+      "bank-staging-approval/v1",
+      encodeStagingPolicy(p).toString("base64"),
+      m.subject,
+      m.handle,
+      paymentOrderBytes(order, STAGING_PROFILE).toString("base64"),
+    ]),
+  );
+}
+
 export function advanceOfficerAttestations(
   policy: StagingPolicy,
   previouslyActive: ReadonlyMap<string, string>,
@@ -161,6 +178,7 @@ export function verifyStagingPolicy(
 export function readStagingPolicyHistory(
   statement: StatementSync,
   registrar: Uint8Array,
+  onPolicy?: (policy: StagingPolicy) => void,
 ) {
   let policy: StagingPolicy | undefined;
   let active = new Map<string, string>();
@@ -176,6 +194,7 @@ export function readStagingPolicyHistory(
     verifyStagingPolicy(next, String(row.signature), registrar);
     ({ active, available } = advanceOfficerAttestations(next, active, seen));
     policy = next;
+    onPolicy?.(policy);
   }
   return { policy, active, seen, available };
 }
@@ -184,6 +203,7 @@ export function readStagingBankDirectory(
   statement: StatementSync,
   registrar: Uint8Array,
   now = Date.now,
+  onEnrollment?: (record: BankKeyRecord) => void,
 ): BankKeyDirectory {
   function* signedEnrollments(): Iterable<
     readonly [BankKeyRecord, Uint8Array]
@@ -200,6 +220,7 @@ export function readStagingBankDirectory(
           "Bank journal metadata differs from its signed enrollment",
         );
       yield [record, Buffer.from(String(row.signature), "base64")];
+      onEnrollment?.(record);
     }
   }
   return BankKeyDirectory.fromStrictJournal(
@@ -261,21 +282,116 @@ function readRecordedPaymentOrder(value: string): PaymentOrder {
   };
 }
 
+function officerEnrollmentId(subject: string, handle: string): string {
+  return JSON.stringify([subject, handle]);
+}
+
+function readRecordedApprovals(value: unknown) {
+  const parsed: unknown = typeof value === "string" ? JSON.parse(value) : null;
+  if (!Array.isArray(parsed) || parsed.length !== 3)
+    throw new Error("Recovery posting requires three independent approvals");
+  const approvals: readonly unknown[] = parsed;
+  return approvals.map((entry) => {
+    if (!entry || typeof entry !== "object")
+      throw new Error("Invalid recorded officer approval");
+    const { subject, handle, policyRevision, signature, custodyReceipt } =
+      entry as Record<string, unknown>;
+    if (
+      typeof subject !== "string" ||
+      typeof handle !== "string" ||
+      typeof policyRevision !== "number" ||
+      typeof signature !== "string"
+    )
+      throw new Error("Invalid recorded officer approval");
+    return { subject, handle, policyRevision, signature, custodyReceipt };
+  });
+}
+
+function verifyRecordedApprovals(
+  value: unknown,
+  policy: StagingPolicy,
+  order: PaymentOrder,
+  enrollments: ReadonlyMap<string, readonly BankKeyRecord[]>,
+): void {
+  const approvals = readRecordedApprovals(value);
+  if (
+    policy.officers.length !== 3 ||
+    new Set(policy.officers.map((member) => member.subject)).size !== 3
+  )
+    throw new Error("Recovery posting requires three distinct officers");
+  // The signed policy version determines whether custody evidence was required.
+  const requiresCustody = policy.officers.some(
+    (member) => member.custody !== undefined,
+  );
+  const usedKeys = new Set<string>();
+  for (const member of policy.officers) {
+    const approval = approvals.find(
+      (entry) =>
+        entry.subject === member.subject &&
+        entry.handle === member.handle &&
+        entry.policyRevision === policy.revision,
+    );
+    if (!approval) throw new Error("Recovery officer approval refused");
+
+    const trust = requiresCustody ? stagingOfficerTrust(member) : undefined;
+    const bytes = encodeStagingApproval(policy, member, order);
+    const candidates = enrollments.get(
+      officerEnrollmentId(member.subject, member.handle),
+    );
+    const signer = candidates?.find((key) =>
+      trust
+        ? verifyManagedOfficerSignature(
+            trust,
+            key,
+            bytes,
+            approval.signature,
+            approval.custodyReceipt,
+          )
+        : dsa.verify(
+            bytes,
+            Buffer.from(approval.signature, "base64"),
+            Buffer.from(key.publicKey, "base64"),
+            "ml-dsa-87",
+          ),
+    );
+    if (!signer) throw new Error("Recovery officer approval refused");
+    for (const publicKey of trust
+      ? [signer.publicKey, Buffer.from(trust.publicKey).toString("base64")]
+      : [signer.publicKey]) {
+      if (usedKeys.has(publicKey))
+        throw new Error("Recovery posting requires independent officer keys");
+      usedKeys.add(publicKey);
+    }
+  }
+}
+
 /** Verify authority records and reconcile accounts in a consistent SQLite transaction. */
 export function verifyStagingJournals(
   database: DatabaseSync,
   registrar: Uint8Array,
 ): void {
+  const enrollments = new Map<string, BankKeyRecord[]>();
   readStagingBankDirectory(
     database.prepare(stagingBankJournalQuery),
     registrar,
+    Date.now,
+    (record) => {
+      if (record.purpose !== "officer-approval" || record.revoked) return;
+      const id = officerEnrollmentId(record.subject, record.handle);
+      const records = enrollments.get(id) ?? [];
+      records.push(record);
+      enrollments.set(id, records);
+    },
   );
-  // An authentic historical roster can remain unavailable for operations.
-  const { policy } = readStagingPolicyHistory(
+  // Historical proof uses the enrolled keys and roster for the recorded posting.
+  const policies = new Map<number, StagingPolicy>();
+  readStagingPolicyHistory(
     database.prepare(stagingPolicyJournalQuery),
     registrar,
+    (policy) => {
+      policies.set(policy.revision, policy);
+    },
   );
-  const latestRevision = policy?.revision ?? 0;
   const balances = new Map<string, { recorded: bigint; reconciled: bigint }>();
   const accounts = database.prepare(stagingAccountJournalQuery);
   accounts.setReadBigInts(true);
@@ -325,13 +441,13 @@ export function verifyStagingJournals(
       throw new Error(
         "Recovery posting differs from its canonical order or receipt",
       );
-    if (
-      typeof row.policy_revision !== "number" ||
-      !Number.isSafeInteger(row.policy_revision) ||
-      row.policy_revision < 1 ||
-      row.policy_revision > latestRevision
-    )
+    const policy =
+      typeof row.policy_revision === "number"
+        ? policies.get(row.policy_revision)
+        : undefined;
+    if (!policy)
       throw new Error("Recovery posting references an unknown approval policy");
+    verifyRecordedApprovals(row.approvals, policy, order, enrollments);
     const source = balances.get(order.source);
     const beneficiary = balances.get(order.beneficiary);
     if (!source || !beneficiary)
