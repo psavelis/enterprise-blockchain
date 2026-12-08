@@ -7,6 +7,18 @@ import type {
   ManagedCustodyTrust,
 } from "./managed-custody-evidence.js";
 
+// Older Node SQLite iterators can outlive a statement with no strong reference.
+const activeJournalStatements = new Set<StatementSync>();
+
+export function* stagingJournalRows(statement: StatementSync) {
+  activeJournalStatements.add(statement);
+  try {
+    yield* statement.iterate();
+  } finally {
+    activeJournalStatements.delete(statement);
+  }
+}
+
 export const stagingBankJournalQuery =
   "SELECT id,subject,purpose,revision,handle,record,signature FROM st_bank ORDER BY id";
 export const stagingPolicyJournalQuery =
@@ -151,7 +163,7 @@ export function readStagingPolicyHistory(
   let active = new Map<string, string>();
   let available = true;
   const seen = new Set<string>();
-  for (const row of statement.iterate()) {
+  for (const row of stagingJournalRows(statement)) {
     const next = JSON.parse(String(row.document)) as StagingPolicy;
     if (
       next.revision !== row.revision ||
@@ -173,7 +185,7 @@ export function readStagingBankDirectory(
   function* signedEnrollments(): Iterable<
     readonly [BankKeyRecord, Uint8Array]
   > {
-    for (const row of statement.iterate()) {
+    for (const row of stagingJournalRows(statement)) {
       const record = JSON.parse(String(row.record)) as BankKeyRecord;
       if (
         row.subject !== record.subject ||
@@ -219,7 +231,9 @@ export function verifyStagingJournals(
     database.prepare(stagingPolicyJournalQuery),
     registrar,
   );
-  for (const row of database.prepare(stagingAccountJournalQuery).iterate()) {
+  for (const row of stagingJournalRows(
+    database.prepare(stagingAccountJournalQuery),
+  )) {
     const opening = String(row.opening);
     const fields: unknown = JSON.parse(opening);
     if (!Array.isArray(fields))

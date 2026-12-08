@@ -29,6 +29,7 @@ import { paymentSigningKeySize } from "./payment-profile.js";
 import {
   stagingAccountJournalQuery,
   stagingBankJournalQuery,
+  stagingJournalRows,
   stagingPolicyJournalQuery,
   verifyStagingJournals,
 } from "./staging-journal.js";
@@ -167,7 +168,7 @@ export function stagingRecoveryStateSha384(
     hash.update(JSON.stringify(["table", name]) + "\n");
     const statement = database.prepare(query);
     statement.setReadBigInts(true);
-    for (const row of statement.iterate()) {
+    for (const row of stagingJournalRows(statement)) {
       const columns = Object.keys(row)
         .sort()
         .map((column) => [column, encodeStateValue(row[column]!)]);
