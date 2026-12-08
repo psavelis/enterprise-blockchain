@@ -644,24 +644,20 @@ test("computeDelay includes jitter (varies between calls)", () => {
   assert.ok(delays.size > 1, "Delay should vary due to jitter");
 });
 
-test("computeDelay increases exponentially with attempts", () => {
-  const delay0 = computeDelay(0, {
-    ...BESU_RETRY_POLICY,
-    maxDelayMs: 100_000,
-  });
-  const delay1 = computeDelay(1, {
-    ...BESU_RETRY_POLICY,
-    maxDelayMs: 100_000,
-  });
-  const delay2 = computeDelay(2, {
-    ...BESU_RETRY_POLICY,
-    maxDelayMs: 100_000,
-  });
+test("computeDelay increases exponentially within the jitter range", () => {
+  const policy = { ...BESU_RETRY_POLICY, maxDelayMs: 100_000 };
 
-  // Allow for jitter, but general trend should be increasing
-  // delay1 should be roughly 2x delay0, delay2 roughly 4x delay0
-  assert.ok(delay1 > delay0 * 1.5, "Delay should increase with attempt");
-  assert.ok(delay2 > delay1 * 1.5, "Delay should continue increasing");
+  for (const attempt of [0, 1, 2]) {
+    const nominalDelay = policy.baseDelayMs * 2 ** attempt;
+    const delay = computeDelay(attempt, policy);
+    const minimumDelay = Math.round(nominalDelay * 0.85);
+    const maximumDelay = Math.round(nominalDelay * 1.15);
+
+    assert.ok(
+      delay >= minimumDelay && delay <= maximumDelay,
+      `Attempt ${attempt} delay ${delay} ms must be within ${minimumDelay}–${maximumDelay} ms`,
+    );
+  }
 });
 
 // ── Edge Cases ───────────────────────────────────────────────────────
