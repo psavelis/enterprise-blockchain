@@ -26,6 +26,12 @@ import { dirname, isAbsolute, join } from "node:path";
 import { DatabaseSync, type SQLOutputValue } from "node:sqlite";
 import { pipeline } from "node:stream/promises";
 import { paymentSigningKeySize } from "./payment-profile.js";
+import {
+  stagingAccountJournalQuery,
+  stagingBankJournalQuery,
+  stagingPolicyJournalQuery,
+  verifyStagingJournals,
+} from "./staging-journal.js";
 
 /** An operator-managed, dedicated AES-256 backup key and its immutable key version. */
 export interface StagingBackupKey {
@@ -126,18 +132,9 @@ function takeSnapshot(
 }
 
 const recoveryStateTables = [
-  [
-    "enrollments",
-    "SELECT id,subject,purpose,revision,handle,record,signature FROM st_bank ORDER BY id",
-  ],
-  [
-    "rosters",
-    "SELECT revision,document,signature FROM st_policy ORDER BY revision",
-  ],
-  [
-    "accounts",
-    "SELECT id,owner,cents,opening,signature FROM st_account ORDER BY id COLLATE BINARY",
-  ],
+  ["enrollments", stagingBankJournalQuery],
+  ["rosters", stagingPolicyJournalQuery],
+  ["accounts", stagingAccountJournalQuery],
   [
     "postings",
     "SELECT nonce,receipt,order_bytes,policy_revision,approvals FROM st_posting ORDER BY nonce COLLATE BINARY",
@@ -180,19 +177,25 @@ export function stagingRecoveryStateSha384(
   return hash.digest("hex");
 }
 
+function readSnapshot<T>(file: string, read: (database: DatabaseSync) => T): T {
+  const reader = new DatabaseSync(file, { readOnly: true });
+  try {
+    reader.exec("PRAGMA busy_timeout=5000; BEGIN");
+    return read(reader);
+  } finally {
+    reader.close();
+  }
+}
+
 /** Read the logical state of a reconciled ledger under one SQLite read transaction. */
 export function readStagingRecoveryStateSha384(
   database: string,
   registrarPublicKey: Uint8Array,
 ): string {
   requireAbsoluteSource(database);
-  const reader = new DatabaseSync(database, { readOnly: true });
-  try {
-    reader.exec("PRAGMA busy_timeout=5000; BEGIN");
-    return stagingRecoveryStateSha384(reader, registrarPublicKey);
-  } finally {
-    reader.close();
-  }
+  return readSnapshot(database, (reader) =>
+    stagingRecoveryStateSha384(reader, registrarPublicKey),
+  );
 }
 
 function fenceRecoveredWriter(temporary: string) {
@@ -227,13 +230,16 @@ function validateSnapshot(
   registrarPublicKey: Uint8Array,
   expectedStateSha384: string,
 ) {
-  if (
-    readStagingRecoveryStateSha384(temporary, registrarPublicKey) !==
-    expectedStateSha384
-  )
-    throw new Error(
-      "Recovery snapshot differs from the independently approved settlement state",
-    );
+  readSnapshot(temporary, (reader) => {
+    if (
+      stagingRecoveryStateSha384(reader, registrarPublicKey) !==
+      expectedStateSha384
+    )
+      throw new Error(
+        "Recovery snapshot differs from the independently approved settlement state",
+      );
+    verifyStagingJournals(reader, registrarPublicKey);
+  });
 }
 
 function requireAbsoluteSource(source: string) {

@@ -768,3 +768,132 @@ test("officer attestation retirement survives signed roster restore", async (t) 
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("restore and receiver admission authenticate the signed recovery journals", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "pay-recovery-journals-"));
+  const fx = await testCustody(dir);
+  try {
+    const registrar = readFileSync(join(dir, "registrar.pub"));
+    const original = join(dir, "original.sqlite");
+    await createStagingBackup(fx.file, original, registrar);
+    const cases = [
+      {
+        name: "bank-signature",
+        change: "UPDATE st_bank SET signature='' WHERE id=1",
+        error: /Untrusted key record/,
+      },
+      {
+        name: "bank-handle",
+        change: "UPDATE st_bank SET handle='different-local-handle' WHERE id=1",
+        error: /Bank journal metadata differs from its signed enrollment/,
+      },
+      {
+        name: "roster-signature",
+        change: "UPDATE st_policy SET signature='' WHERE revision=1",
+        error: /Untrusted approval policy/,
+      },
+      {
+        name: "opening-signature",
+        change: "UPDATE st_account SET signature='' WHERE id='sender'",
+        error: /Untrusted account opening/,
+      },
+      {
+        name: "account-owner",
+        change:
+          "UPDATE st_account SET owner='different-owner' WHERE id='sender'",
+        error: /Account journal metadata differs from its signed opening/,
+      },
+    ];
+    const key = {
+      id: "synthetic-recovery-key",
+      key: generateKeySync("aes", { length: 256 }),
+    };
+    const writerFence = (file: string) => {
+      const reader = new DatabaseSync(file, { readOnly: true });
+      try {
+        return reader
+          .prepare(
+            "SELECT generation,fence_sha384 FROM st_receiver_fence WHERE id=1",
+          )
+          .get();
+      } finally {
+        reader.close();
+      }
+    };
+    for (const { name, change, error } of cases) {
+      const database = join(dir, name + ".sqlite");
+      copyFileSync(original, database);
+      const damaged = new DatabaseSync(database);
+      try {
+        damaged.exec(change);
+      } finally {
+        damaged.close();
+      }
+      // Bind the exact fixture bytes and state to exercise signature checks independently.
+      const approved = readStagingRecoveryStateSha384(database, registrar);
+      const digest = createHash("sha384")
+        .update(readFileSync(database))
+        .digest("hex");
+      const destination = join(dir, name + "-restored.sqlite");
+      await assert.rejects(
+        restoreStagingBackup(
+          database,
+          destination,
+          registrar,
+          digest,
+          approved,
+        ),
+        error,
+      );
+      assert.equal(existsSync(destination), false);
+
+      const previousFence = writerFence(database);
+      const store = new StagingStore(database, registrar);
+      try {
+        assert.throws(
+          () =>
+            store.activateReceiver({ generation: 100, stateSha384: approved }),
+          error,
+        );
+        assert.equal(
+          readStagingRecoveryStateSha384(database, registrar),
+          approved,
+        );
+      } finally {
+        store.close();
+      }
+      assert.deepEqual(writerFence(database), previousFence);
+      if (name === "roster-signature") {
+        const encrypted = join(dir, "invalid-roster.archive");
+        const encryptedDigest = await createEncryptedStagingBackup(
+          database,
+          encrypted,
+          registrar,
+          key,
+        );
+        await assert.rejects(
+          restoreEncryptedStagingBackup(
+            encrypted,
+            destination,
+            registrar,
+            encryptedDigest,
+            key,
+            approved,
+          ),
+          error,
+        );
+        assert.equal(existsSync(destination), false);
+      }
+    }
+    assert.equal(
+      readdirSync(dir).some((entry) => entry.startsWith(".payment-recovery-")),
+      false,
+    );
+    t.diagnostic(
+      "Signed bank, officer and opening journals verified before restore publication and writer admission",
+    );
+  } finally {
+    fx.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

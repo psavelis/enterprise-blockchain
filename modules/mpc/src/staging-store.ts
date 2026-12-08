@@ -2,86 +2,52 @@ import { createHash, randomBytes } from "node:crypto";
 import { DatabaseSync, type StatementSync } from "node:sqlite";
 import { isAbsolute } from "node:path";
 import { paymentOrderBytes, type PaymentOrder } from "./committee-ledger.js";
-import { BankKeyDirectory, type BankKeyRecord } from "./bank-keys.js";
+import type { BankKeyDirectory, BankKeyRecord } from "./bank-keys.js";
 import { openCnsaPayment, type CnsaPaymentEnvelope } from "./cnsa-payment.js";
 import { ML_DSA_SIZES, MlDsaSigner } from "./dsa.js";
 import { paymentSigningKeySize } from "./payment-profile.js";
 import { stagingRecoveryStateSha384 } from "./staging-recovery.js";
 import {
   verifyManagedOfficerSignature,
-  type ManagedCustodyIdentity,
   type ManagedCustodyReceipt,
-  type ManagedCustodyTrust,
 } from "./managed-custody-evidence.js";
 
 import type {
   StagingPaymentRequest,
   StagingProvider,
 } from "./staging-custody.js";
-export const STAGING_PROFILE = "cnsa-2.0" as const;
-const dsa = new MlDsaSigner();
-export interface StagingAccount {
-  id: string;
-  owner: string;
-  cents: number;
-}
-export function stagingAccountBytes(a: StagingAccount) {
-  if (
-    typeof a.id !== "string" ||
-    !a.id ||
-    typeof a.owner !== "string" ||
-    !a.owner ||
-    !Number.isSafeInteger(a.cents) ||
-    a.cents < 0
-  )
-    throw new Error("Invalid opening balance");
-  return Buffer.from(
-    JSON.stringify([
-      "bank-staging-opening/v1",
-      STAGING_PROFILE,
-      a.id,
-      a.owner,
-      a.cents,
-    ]),
-  );
-}
-export interface StagingOfficer {
-  subject: string;
-  handle: string;
-  /** Raw ML-DSA-87 attestation key in canonical Base64. Historical rosters may omit custody. */
-  custody?: ManagedCustodyIdentity & { readonly publicKey: string };
-}
+import {
+  advanceOfficerAttestations,
+  readStagingBankDirectory,
+  readStagingPolicyHistory,
+  stagingAccountBytes,
+  stagingBankJournalQuery,
+  stagingOfficerTrust,
+  stagingPolicyJournalQuery,
+  STAGING_PROFILE,
+  verifyStagingJournals,
+  verifyStagingOpening,
+  verifyStagingPolicy,
+  encodeStagingPolicy,
+  type StagingAccount,
+  type StagingOfficer,
+  type StagingPolicy,
+} from "./staging-journal.js";
 
-export function stagingOfficerTrust(
-  officer: StagingOfficer,
-): ManagedCustodyTrust {
-  const enrollment = officer.custody;
-  const size = ML_DSA_SIZES["ml-dsa-87"].publicKey;
-  if (
-    typeof enrollment?.deviceId !== "string" ||
-    !enrollment.deviceId.trim() ||
-    typeof enrollment.firmware !== "string" ||
-    !enrollment.firmware.trim() ||
-    typeof enrollment.publicKey !== "string" ||
-    enrollment.publicKey.length !== 4 * Math.ceil(size / 3)
-  )
-    throw new Error("Officer requires a registrar-enrolled custody authority");
-  const publicKey = Buffer.from(enrollment.publicKey, "base64");
-  if (
-    publicKey.length !== size ||
-    publicKey.toString("base64") !== enrollment.publicKey
-  )
-    throw new Error("Invalid enrolled officer attestation key");
-  return {
-    deviceId: enrollment.deviceId,
-    firmware: enrollment.firmware,
-    publicKey,
-  };
-}
-export interface StagingPolicy {
-  revision: number;
-  officers: StagingOfficer[];
-}
+export {
+  encodeStagingPolicy,
+  stagingAccountBytes,
+  stagingOfficerTrust,
+  STAGING_PROFILE,
+} from "./staging-journal.js";
+export type {
+  StagingAccount,
+  StagingOfficer,
+  StagingPolicy,
+} from "./staging-journal.js";
+
+const dsa = new MlDsaSigner();
+
 export interface StagingInstruction {
   sender: string;
   recipient: string;
@@ -98,56 +64,6 @@ export interface StagingApproval extends Pick<
   signature: string;
   custodyReceipt: ManagedCustodyReceipt;
 }
-export function encodeStagingPolicy(p: StagingPolicy) {
-  const hasCustody = p.officers.some(
-    (officer) => officer.custody !== undefined,
-  );
-  return Buffer.from(
-    JSON.stringify([
-      hasCustody ? "bank-approval-policy/v2" : "bank-approval-policy/v1",
-      STAGING_PROFILE,
-      p.revision,
-      p.officers.map(({ subject, handle, custody }) =>
-        custody === undefined
-          ? [subject, handle]
-          : [
-              subject,
-              handle,
-              custody?.deviceId,
-              custody?.firmware,
-              custody?.publicKey,
-            ],
-      ),
-    ]),
-  );
-}
-function advanceOfficerAttestations(
-  policy: StagingPolicy,
-  previouslyActive: ReadonlyMap<string, string>,
-  seen: Set<string>,
-) {
-  const active = new Map<string, string>();
-  const conflicts = new Set<string>();
-  for (const officer of policy.officers) {
-    if (officer.custody === undefined) continue;
-    const publicKey = stagingOfficerTrust(officer).publicKey;
-    const fingerprint = createHash("sha384").update(publicKey).digest("hex");
-    if (
-      (seen.has(fingerprint) &&
-        previouslyActive.get(fingerprint) !== officer.subject) ||
-      active.has(fingerprint) ||
-      conflicts.has(fingerprint)
-    ) {
-      active.delete(fingerprint);
-      conflicts.add(fingerprint);
-    } else {
-      active.set(fingerprint, officer.subject);
-    }
-    seen.add(fingerprint);
-  }
-  return { active, available: conflicts.size === 0 };
-}
-
 export function stagingPaymentOrder(i: StagingInstruction): PaymentOrder {
   for (const field of [i.sender, i.recipient, i.beneficiary, i.nonce])
     if (typeof field !== "string" || !field || field.length > 256)
@@ -330,12 +246,8 @@ export class StagingStore {
         CREATE TABLE IF NOT EXISTS st_posting(nonce TEXT PRIMARY KEY NOT NULL,receipt TEXT NOT NULL,order_bytes TEXT NOT NULL,policy_revision INTEGER NOT NULL,approvals TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS st_receiver_fence(id INTEGER PRIMARY KEY CHECK(id=1),generation INTEGER NOT NULL CHECK(generation>0),fence_sha384 TEXT);`);
       // Keep the statement alive for the full lifetime of its SQLite iterators.
-      this.#enrollments = this.#db.prepare(
-        "SELECT record,signature FROM st_bank ORDER BY id",
-      );
-      this.#policies = this.#db.prepare(
-        "SELECT revision,document,signature FROM st_policy ORDER BY revision",
-      );
+      this.#enrollments = this.#db.prepare(stagingBankJournalQuery);
+      this.#policies = this.#db.prepare(stagingPolicyJournalQuery);
       this.#receiverAdmission = this.#db.prepare(
         "SELECT generation,fence_sha384 FROM st_receiver_fence WHERE id=1",
       );
@@ -367,18 +279,7 @@ export class StagingStore {
     }
   }
   directory(): BankKeyDirectory {
-    return BankKeyDirectory.fromStrictJournal(
-      this.#root,
-      this.signedEnrollments(),
-      this.now,
-    );
-  }
-  private *signedEnrollments(): Iterable<readonly [BankKeyRecord, Uint8Array]> {
-    for (const row of this.#enrollments.iterate())
-      yield [
-        JSON.parse(String(row.record)) as BankKeyRecord,
-        Buffer.from(String(row.signature), "base64"),
-      ];
+    return readStagingBankDirectory(this.#enrollments, this.#root, this.now);
   }
   enroll(record: BankKeyRecord, signature: string) {
     this.transaction(() => {
@@ -412,13 +313,13 @@ export class StagingStore {
   }
   setPolicy(policy: StagingPolicy, signature: string) {
     this.transaction(() => {
-      const history = this.signedPolicyHistory();
+      const history = readStagingPolicyHistory(this.#policies, this.#root);
       if (
         !Number.isSafeInteger(policy.revision) ||
         policy.revision !== (history.policy?.revision ?? 0) + 1
       )
         throw new Error("Stale approval policy revision");
-      this.verifyPolicy(policy, signature);
+      verifyStagingPolicy(policy, signature, this.#root);
       this.members(policy, this.directory());
       if (
         !advanceOfficerAttestations(policy, history.active, history.seen)
@@ -431,40 +332,11 @@ export class StagingStore {
     });
   }
   policy(): StagingPolicy {
-    const history = this.signedPolicyHistory();
+    const history = readStagingPolicyHistory(this.#policies, this.#root);
     if (!history.policy) throw new Error("No approval policy enrolled");
     if (!history.available)
       throw new Error("Retired or reassigned officer attestation key");
     return history.policy;
-  }
-  private verifyPolicy(policy: StagingPolicy, signature: string): void {
-    if (
-      !dsa.verify(
-        encodeStagingPolicy(policy),
-        Buffer.from(signature, "base64"),
-        this.#root,
-        "ml-dsa-87",
-      )
-    )
-      throw new Error("Untrusted approval policy");
-  }
-  private signedPolicyHistory() {
-    let policy: StagingPolicy | undefined;
-    let active = new Map<string, string>();
-    let available = true;
-    const seen = new Set<string>();
-    for (const row of this.#policies.iterate()) {
-      const next = JSON.parse(String(row.document)) as StagingPolicy;
-      if (
-        next.revision !== row.revision ||
-        next.revision !== (policy?.revision ?? 0) + 1
-      )
-        throw new Error("Invalid signed approval policy history revision");
-      this.verifyPolicy(next, String(row.signature));
-      ({ active, available } = advanceOfficerAttestations(next, active, seen));
-      policy = next;
-    }
-    return { policy, active, seen, available };
   }
   private members(policy: StagingPolicy, directory: BankKeyDirectory) {
     if (
@@ -493,15 +365,7 @@ export class StagingStore {
   }
   openAccount(account: StagingAccount, signature: string) {
     const bytes = stagingAccountBytes(account);
-    if (
-      !dsa.verify(
-        bytes,
-        Buffer.from(signature, "base64"),
-        this.#root,
-        "ml-dsa-87",
-      )
-    )
-      throw new Error("Untrusted account opening");
+    verifyStagingOpening(bytes, signature, this.#root);
     this.transaction(() => {
       const prior = this.#db
         .prepare("SELECT opening FROM st_account WHERE id=?")
@@ -557,6 +421,7 @@ export class StagingStore {
         throw new Error(
           "Receiver database differs from the approved settlement state",
         );
+      verifyStagingJournals(this.#db, this.#root);
       this.#db
         .prepare(
           "INSERT INTO st_receiver_fence VALUES(1,?,?) ON CONFLICT(id) DO UPDATE SET generation=excluded.generation,fence_sha384=excluded.fence_sha384",
