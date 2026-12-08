@@ -31,6 +31,7 @@ import {
   sep,
 } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { parseArgs } from "node:util";
 
 import { stripTypeScriptTypes } from "node:module";
 import { checkHostedReleaseSource } from "./sdk-release-approvals.mjs";
@@ -447,16 +448,21 @@ function packageFiles(root, installed = false) {
   return files;
 }
 
-function providerPath(boundary, importer, name, exists) {
+function findProviderPath(boundary, importer, name, exists) {
   assert.match(name, /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/);
   for (let directory = importer; ; directory = dirname(directory)) {
     if (basename(directory) !== "node_modules") {
       const candidate = join(directory, "node_modules", name);
       if (exists(candidate)) return candidate;
     }
-    if (directory === boundary)
-      throw new Error("Missing SDK cryptographic provider: " + name);
+    if (directory === boundary) return;
   }
+}
+
+function providerPath(boundary, importer, name, exists) {
+  const path = findProviderPath(boundary, importer, name, exists);
+  assert.ok(path, "Missing SDK cryptographic provider: " + name);
+  return path;
 }
 
 function filesSha384(files) {
@@ -467,6 +473,40 @@ function filesSha384(files) {
         .map((file) => [file.split(sep).join("/"), files.get(file)]),
     ),
   );
+}
+
+function readLockedProvider(name, locked, scratch) {
+  const { version, integrity, resolved } = locked;
+  assert.match(integrity, /^sha512-[A-Za-z0-9+/]+={0,2}$/);
+  assert.equal(new URL(resolved).origin, registry);
+  const target = mkdtempSync(join(scratch, "provider-"));
+  const [packed] = JSON.parse(
+    run(
+      "npm",
+      ["pack", "--offline", "--ignore-scripts", "--json", resolved],
+      target,
+      { encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] },
+    ),
+  );
+  assert.equal(packed.name, name);
+  assert.equal(packed.version, version);
+  assert.equal(packed.filename, basename(packed.filename));
+  const bytes = readFileSync(join(target, packed.filename));
+  assert.equal(
+    sha512Integrity(bytes),
+    integrity,
+    "Provider archive differs from source lock: " + name,
+  );
+  run("tar", ["-xzf", "-", "--no-same-owner", "-C", target], target, {
+    input: bytes,
+    stdio: ["pipe", "ignore", "inherit"],
+  });
+  const unpacked = join(target, "package");
+  const digest = filesSha384(packageFiles(unpacked));
+  return {
+    receipt: { name, version, integrity, filesSha384: digest },
+    metadata: readJson(join(unpacked, "package.json")),
+  };
 }
 
 function collectProviderInventory(buildRevision) {
@@ -487,44 +527,10 @@ function collectProviderInventory(buildRevision) {
     );
     if (Object.hasOwn(packages, path)) return path;
 
-    const { version, integrity, resolved, dependencies } = lock[path];
-    assert.match(integrity, /^sha512-[A-Za-z0-9+/]+={0,2}$/);
-    assert.equal(new URL(resolved).origin, registry);
-    const target = mkdtempSync(join(scratch, "provider-"));
-    const [packed] = JSON.parse(
-      run(
-        "npm",
-        ["pack", "--offline", "--ignore-scripts", "--json", resolved],
-        target,
-        {
-          encoding: "utf8",
-          stdio: ["ignore", "pipe", "inherit"],
-        },
-      ),
-    );
-    assert.equal(packed.name, name);
-    assert.equal(packed.version, version);
-    assert.equal(packed.filename, basename(packed.filename));
-    const bytes = readFileSync(join(target, packed.filename));
-    assert.equal(
-      sha512Integrity(bytes),
-      integrity,
-      "Provider archive differs from source lock: " + name,
-    );
-    run("tar", ["-xzf", "-", "--no-same-owner", "-C", target], target, {
-      input: bytes,
-      stdio: ["pipe", "ignore", "inherit"],
-    });
-    const digest = filesSha384(packageFiles(join(target, "package")));
-    const record = {
-      name,
-      version,
-      integrity,
-      filesSha384: digest,
-      dependencies: [],
-    };
+    const { receipt } = readLockedProvider(name, lock[path], scratch);
+    const record = { ...receipt, dependencies: [] };
     packages[path] = record;
-    record.dependencies = Object.keys(dependencies ?? {})
+    record.dependencies = Object.keys(lock[path].dependencies ?? {})
       .sort()
       .map((child) => collect(path, child));
     return path;
@@ -552,6 +558,43 @@ function collectProviderInventory(buildRevision) {
   }
 }
 
+function verifyInstalledProvider(location, path, approved) {
+  assert.equal(
+    realpathSync(location),
+    location,
+    "SDK provider must be a physical package copy: " + path,
+  );
+  const files = packageFiles(location, true);
+  assert.ok(
+    files.has("package.json"),
+    "SDK provider manifest missing: " + path,
+  );
+  const { name, version } = readJson(join(location, "package.json"));
+  assert.equal(
+    name,
+    approved.name,
+    "Installed SDK provider identity differs: " + path,
+  );
+  assert.equal(
+    version,
+    approved.version,
+    "Installed SDK provider version differs: " + path,
+  );
+  const digest = filesSha384(files);
+  assert.equal(
+    digest,
+    approved.filesSha384,
+    "Installed SDK provider files differ: " + path,
+  );
+  return {
+    path,
+    name,
+    version,
+    integrity: approved.integrity,
+    filesSha384: digest,
+  };
+}
+
 function verifyProviders(cwd, sdk, inventory) {
   const verified = new Map();
   function check(importer, id) {
@@ -561,11 +604,6 @@ function verifyProviders(cwd, sdk, inventory) {
       lstatSync(candidate, { throwIfNoEntry: false }),
     );
     const path = relative(cwd, location).split(sep).join("/");
-    assert.equal(
-      realpathSync(location),
-      location,
-      "SDK provider must be a physical package copy: " + path,
-    );
     const prior = verified.get(path);
     if (prior) {
       assert.equal(
@@ -575,30 +613,7 @@ function verifyProviders(cwd, sdk, inventory) {
       );
       return;
     }
-    const { name, version } = readJson(join(location, "package.json"));
-    assert.equal(
-      name,
-      approved.name,
-      "Installed SDK provider identity differs: " + path,
-    );
-    assert.equal(
-      version,
-      approved.version,
-      "Installed SDK provider version differs: " + path,
-    );
-    const digest = filesSha384(packageFiles(location, true));
-    assert.equal(
-      digest,
-      approved.filesSha384,
-      "Installed SDK provider files differ: " + path,
-    );
-    verified.set(path, {
-      path,
-      name,
-      version,
-      integrity: approved.integrity,
-      filesSha384: digest,
-    });
+    verified.set(path, verifyInstalledProvider(location, path, approved));
     for (const child of approved.dependencies) check(location, child);
   }
   for (const entrypoint of Object.values(inventory.entrypoints))
@@ -606,7 +621,85 @@ function verifyProviders(cwd, sdk, inventory) {
   return [...verified.values()].sort((a, b) => a.path.localeCompare(b.path));
 }
 
-function installedSdkCopies(consumer, manifest, bytes) {
+function verifyOptionalProviders(cwd, sdk, peers, lock, archives, scratch) {
+  const verified = new Map();
+  const visited = new Set();
+  const missingOptional = new Map();
+
+  function check(importer, sourceImporter, name, optional = false) {
+    const location = findProviderPath(cwd, importer, name, (candidate) =>
+      lstatSync(candidate, { throwIfNoEntry: false }),
+    );
+    if (!location) {
+      const path = relative(cwd, importer).split(sep).join("/");
+      assert.ok(
+        optional,
+        "Missing selected SDK provider dependency: " + path + " -> " + name,
+      );
+      missingOptional.set(path + ":" + name, { importer: path, name });
+      return;
+    }
+
+    const sourcePath = findProviderPath(
+      ".",
+      sourceImporter,
+      name,
+      (candidate) => Object.hasOwn(lock, candidate),
+    );
+    assert.ok(
+      sourcePath && lock[sourcePath].version && lock[sourcePath].integrity,
+      "Selected SDK provider dependency is absent from the approved lock: " +
+        name,
+    );
+    const path = relative(cwd, location).split(sep).join("/");
+    const key = path + ":" + sourcePath;
+    if (visited.has(key)) return;
+    visited.add(key);
+
+    if (!archives.has(sourcePath))
+      archives.set(
+        sourcePath,
+        readLockedProvider(name, lock[sourcePath], scratch),
+      );
+    const { receipt, metadata } = archives.get(sourcePath);
+    const prior = verified.get(path);
+    if (prior) {
+      assert.equal(
+        prior.integrity,
+        receipt.integrity,
+        "SDK provider has inconsistent approvals: " + path,
+      );
+    } else {
+      verified.set(path, verifyInstalledProvider(location, path, receipt));
+    }
+
+    const edges = new Map();
+    for (const peer of Object.keys(metadata.peerDependencies ?? {}))
+      edges.set(peer, metadata.peerDependenciesMeta?.[peer]?.optional === true);
+    for (const child of Object.keys(metadata.dependencies ?? {}))
+      edges.set(child, false);
+    for (const child of Object.keys(metadata.optionalDependencies ?? {}))
+      edges.set(child, true);
+    for (const [child, optional] of [...edges].sort(([a], [b]) =>
+      a.localeCompare(b),
+    ))
+      check(location, sourcePath, child, optional);
+  }
+
+  for (const name of peers) check(sdk, sdkWorkspace, name);
+  return {
+    entrypoints: peers,
+    packages: [...verified.values()].sort((a, b) =>
+      a.path.localeCompare(b.path),
+    ),
+    missingOptional: [...missingOptional.values()].sort(
+      (a, b) =>
+        a.importer.localeCompare(b.importer) || a.name.localeCompare(b.name),
+    ),
+  };
+}
+
+function installedSdkCopies(consumer, manifest, bytes, optionalPeers = []) {
   const cwd = realpathSync(consumer);
   const installations = [];
   const visited = new Set();
@@ -692,6 +785,22 @@ function installedSdkCopies(consumer, manifest, bytes) {
     const source = join(scratch, "package");
     const expected = packageFiles(source);
     const metadata = readJson(join(source, "package.json"));
+    assert.ok(
+      Array.isArray(optionalPeers),
+      "Pass optional SDK peers as an array",
+    );
+    const peers = [...new Set(optionalPeers)].sort();
+    for (const name of peers)
+      assert.ok(
+        typeof name === "string" &&
+          Object.hasOwn(metadata.peerDependencies ?? {}, name) &&
+          metadata.peerDependenciesMeta?.[name]?.optional === true,
+        "Select a declared optional SDK peer: " + name,
+      );
+    const lock = peers.length
+      ? JSON.parse(fromCommit(manifest.revision, "package-lock.json")).packages
+      : undefined;
+    const archives = new Map();
     const dependencies = Object.entries(metadata.dependencies ?? {});
     let inventory;
     if (dependencies.length) {
@@ -731,13 +840,23 @@ function installedSdkCopies(consumer, manifest, bytes) {
         );
       if (inventory)
         installation.providers = verifyProviders(cwd, actual, inventory);
+      if (lock)
+        installation.optionalProviders = verifyOptionalProviders(
+          cwd,
+          actual,
+          peers,
+          lock,
+          archives,
+          scratch,
+        );
     }
     return installations
-      .map(({ path, version, providers }) => ({
+      .map(({ path, version, providers, optionalProviders }) => ({
         path,
         version,
         files: expected.size,
         ...(providers && { providers }),
+        ...(optionalProviders && { optionalProviders }),
       }))
       .sort((a, b) => a.path.localeCompare(b.path));
   } finally {
@@ -745,7 +864,13 @@ function installedSdkCopies(consumer, manifest, bytes) {
   }
 }
 
-export function verifyInstalledSdk(directory, policy, stagedDigest, consumer) {
+export function verifyInstalledSdk(
+  directory,
+  policy,
+  stagedDigest,
+  consumer,
+  { optionalPeers = [] } = {},
+) {
   assert.ok(consumer, "Pass the installed application directory");
   const { manifest, bytes } = verifyArtifact(directory, policy);
   assert.equal(
@@ -761,7 +886,7 @@ export function verifyInstalledSdk(directory, policy, stagedDigest, consumer) {
   return {
     ...manifest,
     integrity: sha512Integrity(bytes),
-    installations: installedSdkCopies(consumer, manifest, bytes),
+    installations: installedSdkCopies(consumer, manifest, bytes, optionalPeers),
   };
 }
 
@@ -926,7 +1051,7 @@ function exerciseConnectorConsumers(directory, manifest) {
       );
       const installed = verifyConsumerLock(consumer, sourceLock);
       run("npm", ["ci", ...installOptions], consumer);
-      installedSdkCopies(consumer, manifest, bytes);
+      installedSdkCopies(consumer, manifest, bytes, packages);
       for (const name of packages) {
         const location = "node_modules/" + name;
         assert.equal(installed[location]?.version, dependencies[name]);
@@ -1107,7 +1232,7 @@ export async function stageOrPromote(
 }
 
 async function main() {
-  const [op, dir, destination] = process.argv.slice(2);
+  const [op, dir, destination, ...options] = process.argv.slice(2);
   assert.ok(dir, "Pass an SDK artifact directory");
   const directory = resolve(dir);
   if (op === "pack") {
@@ -1172,11 +1297,16 @@ async function main() {
   );
   const policy = JSON.parse(process.env.SDK_RELEASE_POLICY);
   if (op === "verify-installed") {
+    const { values } = parseArgs({
+      args: options,
+      options: { "optional-peer": { type: "string", multiple: true } },
+    });
     const receipt = verifyInstalledSdk(
       directory,
       policy,
       process.env.SDK_STAGED_SHA384,
       destination,
+      { optionalPeers: values["optional-peer"] },
     );
     console.log(JSON.stringify({ operation: op, ...receipt }));
     return;

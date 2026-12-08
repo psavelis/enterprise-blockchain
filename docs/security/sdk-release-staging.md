@@ -87,9 +87,18 @@ Run the check from the approved SDK checkout against an immutable application bu
 node scripts/sdk-release.mjs verify-installed /approved/sdk/artifact /app
 ```
 
-The check scans the application's installed npm tree on disk, including nested dependencies, npm aliases and workspaces linked inside the supplied directory. It includes physically present copies under production npm settings and verifies each copy's version and packaged files against the signed archive. It also resolves every required runtime dependency from each SDK copy, including Noble, Shamir secret sharing and their required transitive packages. It checks package identities, versions and file digests against the inventory inside the signed tarball. The SDK declares exact versions for its required runtime dependencies. Run the locked dependency install before packaging so npm can read the approved registry archives from its cache. Supply separate evidence for optional integration and telemetry peers used by the application.
+The check scans the application's installed npm tree on disk, including nested dependencies, npm aliases and workspaces linked inside the supplied directory. It includes physically present copies under production npm settings and verifies each copy's version and packaged files against the signed archive. It also resolves every required runtime dependency from each SDK copy, including Noble, Shamir secret sharing and their required transitive packages. It checks package identities, versions and file digests against the inventory inside the signed tarball. The SDK declares exact versions for its required runtime dependencies. Run the locked dependency install before packaging so npm can read the approved registry archives from its cache.
 
 The JSON receipt records the Git revision, package SHA-384, npm SHA-512 integrity, relative installation paths and file counts. The receipt’s `providers` list includes the resolved paths and versions, approved archive integrities and installed file digests of the required runtime packages for each SDK copy. Save the receipt with the application lockfile, immutable image digest, enabled SDK profile and synthetic acceptance results. A changed, missing or additional file in an SDK copy blocks the receipt. A linked SDK package or a dependency resolved outside the supplied application directory also blocks the receipt. The check is offline and reads the application tree without executing its dependencies.
+
+Pass one `--optional-peer` flag for each SDK integration or telemetry peer enabled in the application. The check uses the `package-lock.json` from the approved SDK revision and the registry archives already in the npm cache from the checkout's locked install. It verifies the selected peers and their resolved dependency trees for every installed SDK copy. The receipt's `optionalProviders` field records the selected peer names, verified package paths and digests, and optional transitive dependencies absent from the installation.
+
+```sh
+node scripts/sdk-release.mjs verify-installed /approved/sdk/artifact /app \
+  --optional-peer @hyperledger/fabric-gateway --optional-peer @grpc/grpc-js
+```
+
+Supply separate approval and runtime evidence for features that use installed peers, particularly native modules and provider devices. The package check requires files to match the registry archive and will refuse binaries or other files added by an installation script.
 
 Run verification separately in each application image or workspace used for settlement. An application that intentionally removed the SDK should provide removal evidence with its own build and test results.
 

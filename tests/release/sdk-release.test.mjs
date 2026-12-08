@@ -518,6 +518,8 @@ test("downstream verification checks every installed SDK copy against the approv
       version,
       main: "./index.js",
       dependencies: { [pq]: mocks.get(pq), [shamir]: mocks.get(shamir) },
+      peerDependencies: { starknet: "^10.8.0" },
+      peerDependenciesMeta: { starknet: { optional: true } },
     }),
   );
   mkdirSync(join(source, "dist"));
@@ -608,6 +610,15 @@ test("downstream verification checks every installed SDK copy against the approv
   ];
   const verify = () => verifyInstalledSdk(directory, policy, sha384, consumer);
   const receipt = verify();
+  const selectPeer = (peer) =>
+    verifyInstalledSdk(directory, policy, sha384, consumer, {
+      optionalPeers: [peer],
+    });
+  assert.throws(() => selectPeer(pq), /Select a declared optional SDK peer/);
+  assert.throws(
+    () => selectPeer("starknet"),
+    /Missing selected SDK provider dependency: .* -> starknet/,
+  );
   assert.equal(
     receipt.integrity,
     "sha512-" + createHash("sha512").update(bytes).digest("base64"),
