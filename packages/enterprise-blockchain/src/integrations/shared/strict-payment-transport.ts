@@ -49,6 +49,12 @@ const strictTls = {
   sigalgs: "mldsa87",
   secureOptions: constants.SSL_OP_NO_TICKET,
 } satisfies SecureContextOptions;
+const tlsCertificatePurposes = {
+  sslclient: "1.3.6.1.5.5.7.3.2",
+  sslserver: "1.3.6.1.5.5.7.3.1",
+} as const;
+type TlsCertificatePurpose = keyof typeof tlsCertificatePurposes;
+const anyExtendedKeyUsage = "2.5.29.37.0";
 const deadlineMs = 15000;
 const refusalDiagnostics = new WeakMap<Error, string>();
 let runtimeDigest: Promise<string> | undefined;
@@ -155,7 +161,25 @@ async function verifyCertificateVerifier(
   return path;
 }
 
-async function credentials(hop: StrictPaymentHop) {
+function requireTlsCertificatePurpose(
+  certificate: X509Certificate,
+  purpose: TlsCertificatePurpose,
+) {
+  const usages = certificate.keyUsage;
+  if (
+    !usages?.includes(tlsCertificatePurposes[purpose]) ||
+    usages.includes(anyExtendedKeyUsage)
+  ) {
+    throw paymentRefusal(
+      `Strict payment certificate requires an explicit ${purpose} extended key usage without anyExtendedKeyUsage`,
+    );
+  }
+}
+
+async function credentials(
+  hop: StrictPaymentHop,
+  purpose: TlsCertificatePurpose,
+) {
   if (
     hop.profile !== "cnsa-2.0" ||
     !hop.peerName ||
@@ -178,9 +202,10 @@ async function credentials(hop: StrictPaymentHop) {
   // This deployment profile uses one direct issuer per hop. A chain with an
   // intermediate needs its own status distribution and path validation policy.
   const anchor = new X509Certificate(ca);
+  const leaf = new X509Certificate(cert);
   for (const [pem, x509] of [
     [ca, anchor],
-    [cert, new X509Certificate(cert)],
+    [cert, leaf],
   ] as const) {
     const keyType = x509.publicKey.asymmetricKeyType;
     if (keyType === undefined)
@@ -195,6 +220,7 @@ async function credentials(hop: StrictPaymentHop) {
         "Strict payment requires one ML-DSA-87 certificate and a direct ML-DSA-87 trust anchor",
       );
   }
+  requireTlsCertificatePurpose(leaf, purpose);
   const context: SecureContextOptions = {
     ca,
     cert,
@@ -209,7 +235,7 @@ async function verifyPeer(
   hop: StrictPaymentHop,
   anchor: X509Certificate,
   verifier: StrictPaymentHop["certificateVerifier"],
-  purpose: "sslclient" | "sslserver",
+  purpose: TlsCertificatePurpose,
 ) {
   const peer = socket.getPeerX509Certificate();
   const local = socket.getX509Certificate();
@@ -231,6 +257,7 @@ async function verifyPeer(
   ) {
     throw paymentRefusal("Strict payment channel or peer identity refused");
   }
+  requireTlsCertificatePurpose(peer, purpose);
   // Refuse an in-place issuer change until the listener is fenced and restarted.
   // Read status on every payment so an atomic CRL replacement takes effect.
   const provisioned = new X509Certificate(await readFile(hop.caFile));
@@ -378,7 +405,7 @@ export async function sendStrictPayment(
   envelope: unknown,
 ): Promise<unknown> {
   const frame = encodeFrame(envelope);
-  const { anchor, context, verifier } = await credentials(hop);
+  const { anchor, context, verifier } = await credentials(hop, "sslclient");
   const socket = connect({
     ...context,
     host: hop.host,
@@ -402,7 +429,7 @@ export async function startStrictPaymentReceiver(
   hop: StrictPaymentHop,
   receive: (envelope: unknown) => Promise<unknown>,
 ) {
-  const { anchor, context, verifier } = await credentials(hop);
+  const { anchor, context, verifier } = await credentials(hop, "sslserver");
   const server = createServer(
     {
       ...context,

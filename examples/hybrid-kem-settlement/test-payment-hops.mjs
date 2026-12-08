@@ -96,6 +96,7 @@ export function createTestPaymentHops(directory) {
   for (const [ca] of pairs) publishCrl(ca);
   return {
     ...original,
+    issue,
     openssl,
     renewLeaves: () => issueHops("-renewed"),
     revokeOriginalLeaves() {

@@ -57,8 +57,57 @@ let posted = 0;
 let accept = true;
 const operatorDetail = "Synthetic receiver decline";
 try {
-  const { sender, ingressInbound, ingressOutbound, receiver, openssl } =
+  const { sender, ingressInbound, ingressOutbound, receiver, issue, openssl } =
     createTestPaymentHops(directory);
+  const certificateFiles = (name) => ({
+    certFile: join(directory, name + ".pem"),
+    keyFile: join(directory, name + ".key"),
+  });
+  issue("edge", "no-server-purpose", "ingress.test", undefined);
+  const noServerPurpose = certificateFiles("no-server-purpose");
+  await assert.rejects(
+    startStrictPaymentReceiver(
+      { ...ingressInbound, ...noServerPurpose },
+      async () => assert.fail("A leaf without serverAuth must not start"),
+    ),
+    /explicit sslserver extended key usage/,
+  );
+  issue(
+    "edge",
+    "wildcard-client-purpose",
+    "sender.test",
+    "clientAuth,anyExtendedKeyUsage",
+  );
+  await assert.rejects(
+    sendStrictPayment(
+      { ...sender, ...certificateFiles("wildcard-client-purpose") },
+      {},
+    ),
+    /explicit sslclient extended key usage/,
+  );
+  const peerWithoutPurpose = createServer({
+    minVersion: "TLSv1.3",
+    maxVersion: "TLSv1.3",
+    ecdhCurve: "MLKEM1024",
+    ciphers: "TLS_AES_256_GCM_SHA384",
+    sigalgs: "mldsa87",
+    ca: readFileSync(ingressInbound.caFile),
+    cert: readFileSync(noServerPurpose.certFile),
+    key: readFileSync(noServerPurpose.keyFile),
+    requestCert: true,
+    rejectUnauthorized: true,
+  });
+  peerWithoutPurpose.listen(0, sender.host);
+  services.push(peerWithoutPurpose);
+  await once(peerWithoutPurpose, "listening");
+  await assert.rejects(
+    sendStrictPayment(
+      { ...sender, port: peerWithoutPurpose.address().port },
+      {},
+    ),
+    /explicit sslserver extended key usage/,
+  );
+  console.log("Strict TLS refused missing and wildcard certificate purposes");
   const receiverVerifierPath = join(directory, "receiver-verifier");
   symlinkSync(receiver.certificateVerifier.executable, receiverVerifierPath);
   const backend = await startStrictPaymentReceiver(
