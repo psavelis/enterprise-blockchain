@@ -1,7 +1,7 @@
 import { X509Certificate, constants, createHash } from "node:crypto";
 import { execFile } from "node:child_process";
 import { once } from "node:events";
-import { readFileSync } from "node:fs";
+import { createReadStream, readFileSync } from "node:fs";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -25,6 +25,8 @@ export interface StrictPaymentHop {
   crlFile: string;
   /** File containing the SHA-384 digest approved through the operator's trust channel. */
   crlSha384File: string;
+  /** SHA-384 of the Node executable approved for this hop by the operator. */
+  runtimeSha384: string;
 }
 
 export const MAX_PAYMENT_BYTES = 256 * 1024;
@@ -41,6 +43,7 @@ const strictTls = {
 const deadlineMs = 15000;
 const openssl = () => process.env.PAYMENT_OPENSSL ?? "openssl";
 const refusalDiagnostics = new WeakMap<Error, string>();
+let runtimeDigest: Promise<string> | undefined;
 
 function paymentRefusal(message: string, options?: ErrorOptions): Error {
   const error = new Error(message, options);
@@ -83,7 +86,32 @@ async function verifyApprovedCrl(path: string, digest: string, issuer: string) {
   );
 }
 
-function credentials(hop: StrictPaymentHop) {
+async function measureRuntimeDigest() {
+  const hash = createHash("sha384");
+  const bytes = createReadStream(process.execPath) as AsyncIterable<Buffer>;
+  for await (const chunk of bytes) hash.update(chunk);
+  return hash.digest("hex");
+}
+
+async function verifyRuntimeDigest(approved: string) {
+  if (typeof approved !== "string" || !/^[0-9a-f]{96}$/.test(approved))
+    throw paymentRefusal(
+      "Strict payment TLS requires an approved Node executable SHA-384",
+    );
+
+  runtimeDigest ??= measureRuntimeDigest().catch((cause: unknown) => {
+    runtimeDigest = undefined;
+    throw paymentRefusal("Could not measure the strict payment TLS runtime", {
+      cause,
+    });
+  });
+  if ((await runtimeDigest) !== approved)
+    throw paymentRefusal(
+      "Strict payment TLS runtime differs from the approved Node executable",
+    );
+}
+
+async function credentials(hop: StrictPaymentHop) {
   if (
     hop.profile !== "cnsa-2.0" ||
     !hop.peerName ||
@@ -98,6 +126,7 @@ function credentials(hop: StrictPaymentHop) {
   if (typeof hop.crlSha384File !== "string" || !hop.crlSha384File)
     throw paymentRefusal("Strict payment requires a CRL approval file");
   requirePaymentTlsRuntime("Strict", strictTls);
+  await verifyRuntimeDigest(hop.runtimeSha384);
   const ca = readFileSync(hop.caFile, "utf8");
   const cert = readFileSync(hop.certFile, "utf8");
   // This deployment profile uses one direct issuer per hop. A chain with an
@@ -226,6 +255,7 @@ async function verifyPeer(
       crlFile: hop.crlFile,
       purpose,
       runtime: process.version,
+      runtimeSha384: hop.runtimeSha384,
       openssl: process.versions.openssl,
       profile: hop.profile,
       protocol: socket.getProtocol(),
@@ -299,7 +329,7 @@ export async function sendStrictPayment(
   envelope: unknown,
 ): Promise<unknown> {
   const frame = encodeFrame(envelope);
-  const { anchor, context } = credentials(hop);
+  const { anchor, context } = await credentials(hop);
   const socket = connect({
     ...context,
     host: hop.host,
@@ -323,7 +353,7 @@ export async function startStrictPaymentReceiver(
   hop: StrictPaymentHop,
   receive: (envelope: unknown) => Promise<unknown>,
 ) {
-  const { anchor, context } = credentials(hop);
+  const { anchor, context } = await credentials(hop);
   const server = createServer(
     {
       ...context,

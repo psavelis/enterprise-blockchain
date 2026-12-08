@@ -63,6 +63,19 @@ try {
   );
   services.push(backend);
   ingressOutbound.port = backend.address().port;
+  await assert.rejects(
+    startStrictPaymentReceiver(
+      { ...receiver, runtimeSha384: "0".repeat(96) },
+      async () =>
+        assert.fail("An unapproved Node runtime must not receive a payment"),
+    ),
+    /runtime differs from the approved Node executable/,
+  );
+  await assert.rejects(
+    sendStrictPayment({ ...sender, runtimeSha384: undefined }, {}),
+    /requires an approved Node executable SHA-384/,
+  );
+  assert.equal(posted, 0);
   const proxy = await startStrictPaymentIngress(
     ingressInbound,
     ingressOutbound,

@@ -3,6 +3,8 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { testCertificateAuthority } from "./test-certificate-authority.mjs";
 
+let fixtureRuntimeSha384;
+
 // The loopback fixture controls both distribution and the independent approval path.
 export function approveTestCrl({ crlFile, crlSha384File }) {
   const digest = createHash("sha384")
@@ -15,6 +17,9 @@ export function approveTestCrl({ crlFile, crlSha384File }) {
 
 // Generates throwaway identities solely for the loopback integration checks.
 export function createTestPaymentHops(directory) {
+  fixtureRuntimeSha384 ??= createHash("sha384")
+    .update(readFileSync(process.execPath))
+    .digest("hex");
   const { createCa, issue, openssl } = testCertificateAuthority(
     directory,
     process.env.PAYMENT_OPENSSL ?? "openssl",
@@ -35,6 +40,7 @@ export function createTestPaymentHops(directory) {
       caFile: join(directory, ca + ".pem"),
       crlFile: crlFile(ca),
       crlSha384File: crlSha384File(ca),
+      runtimeSha384: fixtureRuntimeSha384,
     };
   }
   const pairs = [
