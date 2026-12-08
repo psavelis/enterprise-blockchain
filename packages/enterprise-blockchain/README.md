@@ -502,7 +502,7 @@ The published `/hsm` entry point exports the in-memory HSM simulator for the com
 
 ## Ledger authorization
 
-The strict payment profile refuses legacy STARK account enrollment, transaction posting, proof dispatch and settlement outbox creation, including calls through directly constructed SDK services. Use ledger queries for read-only reconciliation.
+The strict payment profile refuses legacy STARK signing key generation, transaction signing and signature verification, account enrollment, transaction posting, proof dispatch and settlement outbox creation. These restrictions apply to directly constructed SDK services and signing adapters. Use ledger queries for read-only reconciliation.
 
 The mock and Starknet proof adapters are commercial-profile fixtures. The Starknet fixture produces commitments and checks block structure. Real Starknet proof acceptance requires a deployed and independently validated Cairo verifier.
 
