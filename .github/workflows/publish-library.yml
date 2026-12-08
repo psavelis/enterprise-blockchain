@@ -173,6 +173,7 @@ jobs:
     needs: sign
     runs-on: ubuntu-24.04
     container: node:24.18.0-trixie@sha256:eb2c73a27cf714b4b6b030f88ab72e62192c38b7d313ea3456695b8ae03c5f3c
+    timeout-minutes: 55
     defaults:
       run:
         shell: bash
@@ -190,14 +191,21 @@ jobs:
         with:
           name: sdk-signed
           path: ${{ runner.temp }}/sdk
+      - name: Build the corrected CNSA TLS runtime
+        run: bash scripts/use-cnsa-reference-node-in-ci.sh "$RUNNER_TEMP/sdk-stage-evidence"
       - name: Install the locked test harness in the source checkout
         run: |
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           npm ci --include=dev --ignore-scripts
       - name: Record the verification environment
         run: |
-          mkdir -p "$RUNNER_TEMP/sdk-stage-evidence"
-          bash scripts/record-sdk-staging-runtime.sh > "$RUNNER_TEMP/sdk-stage-evidence/runtime.txt"
+          runtime=$(node -p 'process.execPath')
+          expected=$(realpath "$RUNNER_TEMP/cnsa-node/node-v24.23.0/out/Release/node")
+          test "$runtime" = "$expected"
+          {
+            bash scripts/record-sdk-staging-runtime.sh
+            openssl dgst -sha384 "$runtime"
+          } > "$RUNNER_TEMP/sdk-stage-evidence/runtime.txt"
       - name: Recheck current SDK release source
         env:
           GH_TOKEN: ${{ github.token }}
