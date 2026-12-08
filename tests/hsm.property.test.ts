@@ -40,29 +40,32 @@ test("envelope encryption: round-trip preserves plaintext", () => {
   );
 });
 
-test("envelope encryption: different plaintexts produce different ciphertexts", () => {
-  const hsm = createHsm("diff-slot");
-  const kekLabel = "test-diff-kek";
+test("envelope encryption rejects a modified authentication tag", () => {
+  const hsm = createHsm("authentication-slot");
+  const kekLabel = "test-authentication-kek";
   hsm.generateSymmetricKey(kekLabel);
 
   fc.assert(
     fc.property(
       fc.string({ minLength: 1, maxLength: 1000, unit: "binary-ascii" }),
-      fc.string({ minLength: 1, maxLength: 1000, unit: "binary-ascii" }),
-      (plaintext1, plaintext2) => {
-        if (plaintext1 === plaintext2) return true; // Skip identical inputs
-
-        const result1 = hsm.encryptWithEnvelope(kekLabel, plaintext1);
-        const result2 = hsm.encryptWithEnvelope(kekLabel, plaintext2);
-
-        // Ciphertexts should be different
-        return (
-          result1.encryptedRecord.ciphertext !==
-          result2.encryptedRecord.ciphertext
+      (plaintext) => {
+        const { encryptedRecord, wrappedDek } = hsm.encryptWithEnvelope(
+          kekLabel,
+          plaintext,
+        );
+        const authTag = Buffer.from(encryptedRecord.authTag, "hex");
+        authTag[0] = authTag[0]! ^ 1;
+        assert.throws(
+          () =>
+            hsm.decryptWithEnvelope(wrappedDek, {
+              ...encryptedRecord,
+              authTag: authTag.toString("hex"),
+            }),
+          /GCM authentication failed/,
         );
       },
     ),
-    { numRuns: 50 },
+    { numRuns: 50, examples: [["G"], ["A"]] },
   );
 });
 
