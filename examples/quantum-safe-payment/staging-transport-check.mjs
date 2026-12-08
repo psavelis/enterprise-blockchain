@@ -1,5 +1,12 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer } from "node:tls";
@@ -50,10 +57,67 @@ let posted = 0;
 let accept = true;
 const operatorDetail = "Synthetic receiver decline";
 try {
-  const { sender, ingressInbound, ingressOutbound, receiver, openssl } =
+  const { sender, ingressInbound, ingressOutbound, receiver, issue, openssl } =
     createTestPaymentHops(directory);
+  const certificateFiles = (name) => ({
+    certFile: join(directory, name + ".pem"),
+    keyFile: join(directory, name + ".key"),
+  });
+  issue("edge", "no-server-purpose", "ingress.test", undefined);
+  const noServerPurpose = certificateFiles("no-server-purpose");
+  await assert.rejects(
+    startStrictPaymentReceiver(
+      { ...ingressInbound, ...noServerPurpose },
+      async () => assert.fail("A leaf without serverAuth must not start"),
+    ),
+    /explicit sslserver extended key usage/,
+  );
+  issue(
+    "edge",
+    "wildcard-client-purpose",
+    "sender.test",
+    "clientAuth,anyExtendedKeyUsage",
+  );
+  await assert.rejects(
+    sendStrictPayment(
+      { ...sender, ...certificateFiles("wildcard-client-purpose") },
+      {},
+    ),
+    /explicit sslclient extended key usage/,
+  );
+  const peerWithoutPurpose = createServer({
+    minVersion: "TLSv1.3",
+    maxVersion: "TLSv1.3",
+    ecdhCurve: "MLKEM1024",
+    ciphers: "TLS_AES_256_GCM_SHA384",
+    sigalgs: "mldsa87",
+    ca: readFileSync(ingressInbound.caFile),
+    cert: readFileSync(noServerPurpose.certFile),
+    key: readFileSync(noServerPurpose.keyFile),
+    requestCert: true,
+    rejectUnauthorized: true,
+  });
+  peerWithoutPurpose.listen(0, sender.host);
+  services.push(peerWithoutPurpose);
+  await once(peerWithoutPurpose, "listening");
+  await assert.rejects(
+    sendStrictPayment(
+      { ...sender, port: peerWithoutPurpose.address().port },
+      {},
+    ),
+    /explicit sslserver extended key usage/,
+  );
+  console.log("Strict TLS refused missing and wildcard certificate purposes");
+  const receiverVerifierPath = join(directory, "receiver-verifier");
+  symlinkSync(receiver.certificateVerifier.executable, receiverVerifierPath);
   const backend = await startStrictPaymentReceiver(
-    receiver,
+    {
+      ...receiver,
+      certificateVerifier: {
+        ...receiver.certificateVerifier,
+        executable: receiverVerifierPath,
+      },
+    },
     async (payload) => {
       assert.equal(payload.beneficiary, "NOVA-EUR-CLEARING-001");
       if (!accept) throw new Error(operatorDetail);
@@ -74,6 +138,24 @@ try {
   await assert.rejects(
     sendStrictPayment({ ...sender, runtimeSha384: undefined }, {}),
     /requires an approved Node executable SHA-384/,
+  );
+  await assert.rejects(
+    startStrictPaymentReceiver(
+      {
+        ...receiver,
+        certificateVerifier: {
+          ...receiver.certificateVerifier,
+          sha384: "0".repeat(96),
+        },
+      },
+      async () =>
+        assert.fail("An unapproved certificate verifier must not start"),
+    ),
+    /certificate verifier differs from the approved executable/,
+  );
+  await assert.rejects(
+    sendStrictPayment({ ...sender, certificateVerifier: undefined }, {}),
+    /requires an approved certificate verifier path and SHA-384/,
   );
   assert.equal(posted, 0);
   const proxy = await startStrictPaymentIngress(
@@ -209,15 +291,27 @@ try {
     if (oldConfig === undefined) delete process.env.OPENSSL_CONF;
     else process.env.OPENSSL_CONF = oldConfig;
   }
-  const validator = process.env.PAYMENT_OPENSSL;
-  process.env.PAYMENT_OPENSSL = join(directory, "unsupported-provider");
+  await refused("unavailable verification provider", () =>
+    sendStrictPayment(
+      {
+        ...sender,
+        certificateVerifier: {
+          ...sender.certificateVerifier,
+          executable: join(directory, "missing-verifier"),
+        },
+      },
+      payload,
+    ),
+  );
+  unlinkSync(receiverVerifierPath);
+  writeFileSync(receiverVerifierPath, "changed verifier bytes");
   try {
-    await refused("unavailable verification provider", () =>
+    await refused("certificate verifier changed after listener startup", () =>
       sendStrictPayment(sender, payload),
     );
   } finally {
-    if (validator === undefined) delete process.env.PAYMENT_OPENSSL;
-    else process.env.PAYMENT_OPENSSL = validator;
+    unlinkSync(receiverVerifierPath);
+    symlinkSync(receiver.certificateVerifier.executable, receiverVerifierPath);
   }
   for (const options of [
     { ecdhCurve: "MLKEM768", ciphers: "TLS_AES_256_GCM_SHA384" },

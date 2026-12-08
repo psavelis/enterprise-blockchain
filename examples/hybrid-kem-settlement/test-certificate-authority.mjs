@@ -117,9 +117,8 @@ export function testCertificateAuthority(directory, tool, statusPort) {
         "/" +
         ca +
         ".crl\n" +
-        "extendedKeyUsage=" +
-        purpose +
-        "\nsubjectAltName=DNS:" +
+        (purpose ? "extendedKeyUsage=" + purpose + "\n" : "") +
+        "subjectAltName=DNS:" +
         dns +
         "\n",
     );

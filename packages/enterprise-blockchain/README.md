@@ -26,11 +26,20 @@ console.log(Buffer.from(sharedSecret).equals(decrypted)); // true
 
 ---
 
+## Upgrading from 1.x
+
+SDK 2.0 changes two public ledger operations in `@psavelis/enterprise-blockchain/stark-settlement`.
+
+- Pass the account owner's `spendingPublicKey` to `ledger.createAccount`. For existing accounts, bind the key to the recorded owner through your authenticated enrollment process before enabling debits.
+- Build the final `TransactionPayload` with the ledger ID, transaction ID, idempotency key and validity window. Sign the complete payload in the owner's signing component and pass `{ payload, signature }` to `ledger.submitTransaction`. Keep the signing secret in the owner's component.
+
+Custom persistence adapters must commit authorization, both balances and the proof atomically. The [STARK settlement example](#8-stark-settlement-layer) shows the commercial-profile API. For strict payments, follow the [external consumer migration guide](https://github.com/psavelis/enterprise-blockchain/blob/main/docs/security/sdk-production-readiness.md#migrate-external-consumers).
+
 ## Payment deployment
 
 The commercial payment examples use X25519 with ML-KEM-768 and ML-DSA-65. The opt-in strict staging profile uses ML-KEM-1024, ML-DSA-87, AES-256-GCM and SHA-384 with mutually authenticated TLS 1.3. Verify the signed archive from the approved revision and follow the installation and migration instructions before enabling settlement. The strict path refuses unqualified Fabric, Besu and Corda links. The Bitcoin, Solana and fiat adapters simulate settlement. [SDK migration](https://github.com/psavelis/enterprise-blockchain/blob/main/docs/security/sdk-production-readiness.md) · [Signed release instructions](https://github.com/psavelis/enterprise-blockchain/blob/main/docs/security/sdk-release-staging.md)
 
-Set `PAYMENT_PROFILE=cnsa-2.0` for strict payment processes. The process profile blocks unapproved connector I/O, built-in settlement simulations, commercial TLS listeners, legacy HSM operations, software document-key creation and recovery signing, and P2MR spending or device attestation. For the strict Node.js transport, import the client and listener from the published subpath. Each hop needs operator-provisioned ML-DSA-87 leaf and trust anchor files, a sibling private key, a signed current CRL in `crlFile` and its independently approved SHA-384 digest in `crlSha384File`. Use separately enrolled peers for both legs of a relay.
+Set `PAYMENT_PROFILE=cnsa-2.0` for strict payment processes. The process profile blocks unapproved connector I/O, built-in settlement simulations, commercial TLS listeners, legacy HSM operations, software document-key creation and recovery signing, and P2MR spending or device attestation. For the strict Node.js transport, import the client and listener from the published subpath. Each hop needs operator-provisioned ML-DSA-87 leaf and trust anchor files, a sibling private key, a signed current CRL in `crlFile` and its independently approved SHA-384 digest in `crlSha384File`. Use separately enrolled peers for both legs of a relay, with explicit `clientAuth` and `serverAuth` extended key usages for their roles.
 
 ```typescript
 import {
@@ -41,7 +50,7 @@ import {
 } from "@psavelis/enterprise-blockchain/payment-transport";
 ```
 
-The commercial TLS listener requires the `X25519MLKEM768` group. Strict payment TLS requires `MLKEM1024`, `TLS_AES_256_GCM_SHA384`, native recognition of ML-DSA-87 certificates and a compatible OpenSSL CLI for certificate validation. The staged payment reference uses the corrected Node 24.23.0 build. Set each hop's `runtimeSha384` to the Node executable SHA-384 from the operator's independently approved deployment record. The receiver callback verifies application authorization and decides settlement. See the [staging transport runbook](https://github.com/psavelis/enterprise-blockchain/blob/main/docs/security/cnsa-payment-staging.md) for trust and revocation configuration.
+The commercial TLS listener requires the `X25519MLKEM768` group. Strict payment TLS requires `MLKEM1024`, `TLS_AES_256_GCM_SHA384`, native recognition of ML-DSA-87 certificates and a compatible OpenSSL CLI for certificate validation. The staged payment reference uses the corrected Node 24.23.0 build. Set each hop's `runtimeSha384` and `certificateVerifier.sha384` to the independently approved SHA-384 digests of Node and the OpenSSL certificate verifier. Set `certificateVerifier.executable` to the absolute path of that OpenSSL CLI. The receiver callback verifies application authorization and decides settlement. See the [staging transport runbook](https://github.com/psavelis/enterprise-blockchain/blob/main/docs/security/cnsa-payment-staging.md) for trust and revocation configuration.
 
 For portable staging backups, import `createEncryptedStagingBackup` and `restoreEncryptedStagingBackup` from `@psavelis/enterprise-blockchain/mpc`. Use a dedicated AES-256 key with an immutable key ID and pin the archive SHA-384 and the independently reconciled state SHA-384 through the recovery trust channel. [Backup and restore runbook](https://github.com/psavelis/enterprise-blockchain/blob/main/docs/security/staging-custody.md#checked-backup-and-restore)
 

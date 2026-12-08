@@ -1,5 +1,12 @@
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { testCertificateAuthority } from "./test-certificate-authority.mjs";
 
@@ -20,9 +27,20 @@ export function createTestPaymentHops(directory) {
   fixtureRuntimeSha384 ??= createHash("sha384")
     .update(readFileSync(process.execPath))
     .digest("hex");
+  const executable = realpathSync(
+    execFileSync(
+      "sh",
+      ["-c", 'command -v "$1"', "sh", process.env.PAYMENT_OPENSSL ?? "openssl"],
+      { encoding: "utf8" },
+    ).trim(),
+  );
+  const certificateVerifier = {
+    executable,
+    sha384: createHash("sha384").update(readFileSync(executable)).digest("hex"),
+  };
   const { createCa, issue, openssl } = testCertificateAuthority(
     directory,
-    process.env.PAYMENT_OPENSSL ?? "openssl",
+    executable,
     () => 1,
   );
   const approvalDirectory = join(directory, "approved-status");
@@ -41,6 +59,7 @@ export function createTestPaymentHops(directory) {
       crlFile: crlFile(ca),
       crlSha384File: crlSha384File(ca),
       runtimeSha384: fixtureRuntimeSha384,
+      certificateVerifier,
     };
   }
   const pairs = [
@@ -77,6 +96,7 @@ export function createTestPaymentHops(directory) {
   for (const [ca] of pairs) publishCrl(ca);
   return {
     ...original,
+    issue,
     openssl,
     renewLeaves: () => issueHops("-renewed"),
     revokeOriginalLeaves() {
