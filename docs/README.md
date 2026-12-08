@@ -4,13 +4,13 @@ Repository documentation and reference material for enterprise blockchain patter
 
 ## npm Package
 
-The production-grade modules are published as `@psavelis/enterprise-blockchain`:
+Install the TypeScript SDK from npm.
 
 ```bash
 npm install @psavelis/enterprise-blockchain
 ```
 
-See [packages/enterprise-blockchain/README.md](../packages/enterprise-blockchain/README.md) for API documentation and usage examples.
+The install command resolves npm's current `latest` tag. Use the README shipped with your installed version to check its APIs. For strict payments, choose the exact signed archive approved for your deployment. [SDK usage in this checkout](../packages/enterprise-blockchain/README.md) · [SDK migration and production readiness](security/sdk-production-readiness.md) · [Signed release instructions](security/sdk-release-staging.md)
 
 ## Quick Navigation
 

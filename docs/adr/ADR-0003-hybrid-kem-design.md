@@ -12,7 +12,7 @@ For enterprise blockchain systems handling financial data with 10+ year confiden
 
 ## Decision
 
-We implement **Hybrid KEM** combining X25519 (classical ECDH) with ML-KEM-768 (NIST FIPS 203 lattice-based KEM).
+We implement an application-level **Hybrid KEM** combining X25519 with ML-KEM-768 for commercial payment envelopes. The commercial TLS path negotiates `X25519MLKEM768` separately. The strict payment profile uses standalone ML-KEM-1024. [RFC 10024](https://www.rfc-editor.org/rfc/rfc10024.html) · [Payment profiles](../architecture/post-quantum-transition.md)
 
 ### Construction
 
@@ -29,10 +29,7 @@ const combinedKey = hkdfSync(
 
 ### Security Properties
 
-1. **Defense in depth**: Breaking the combined key requires breaking BOTH X25519 AND ML-KEM
-2. **Classical security guaranteed**: If ML-KEM is broken, X25519 still protects
-3. **Quantum security anticipated**: If X25519 is broken by CRQC, ML-KEM protects
-4. **Industry alignment**: Matches Chrome/Firefox/Cloudflare X25519Kyber768 deployment
+The application combiner is designed to retain confidentiality if one of its two inputs stays secret. Peer authentication and transcript binding depend on the payment envelope protocol. The commercial TLS group uses the key agreement specified for TLS. [RFC 10024](https://www.rfc-editor.org/rfc/rfc10024.html)
 
 ### Domain-Specific Salt
 
@@ -56,7 +53,7 @@ This prevents key reuse across different application contexts.
 
 ### Negative
 
-- Larger ciphertexts (ML-KEM-768 adds ~2400 bytes)
+- ML-KEM-768 adds a 1,088-byte ciphertext and requires a 1,184-byte public key
 - Slightly slower than pure classical KEM
 - Must maintain both key types during transition period
 
@@ -65,4 +62,4 @@ This prevents key reuse across different application contexts.
 - `skills/post-quantum-crypto.md` - Full PQ crypto guidance
 - `modules/mpc/src/hybrid-kem.ts` - Implementation
 - NIST FIPS 203: https://csrc.nist.gov/pubs/fips/203/final
-- Chrome X25519Kyber768: https://blog.chromium.org/2023/08/protecting-chrome-traffic-with-hybrid.html
+- [RFC 10024, hybrid key agreement in TLS 1.3](https://www.rfc-editor.org/rfc/rfc10024.html)
