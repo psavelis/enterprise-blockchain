@@ -10,6 +10,7 @@
 [![Known Vulnerabilities](https://snyk.io/test/github/psavelis/enterprise-blockchain/badge.svg)](https://snyk.io/test/github/psavelis/enterprise-blockchain)
 [![License: Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 ![Node.js](https://img.shields.io/badge/node-%3E%3D22.14.0-brightgreen)
+[![CNSA 2.0 Reference](https://img.shields.io/badge/CNSA%202.0-Reference-blue)](#nsa-preparedness-cnsa-20)
 
 TypeScript repository for enterprise blockchain case studies, protocol mappings, and integration patterns.
 
@@ -82,7 +83,7 @@ NSA asks owners and operators of U.S. National Security Systems (NSS) to invento
 - [ ] **Inventory exposure and plan the transition.** Record deployed algorithms, providers and firmware, trust anchors, owners, and data lifetimes across payment, management, backup, and partner links. Prioritize long-lived sensitive data, vulnerable firmware signatures, and hardware roots of trust. Specify approved capabilities for procurement, plan upgrades or replacements for fielded equipment, and verify capacity to upgrade cryptographic algorithms.
 - [ ] **Verify custody, PKI, and rail boundaries.** Verify the actual hardware and firmware, approved modes, non-exportable keys, and independent custody roles. Exercise production identity checks, revocation, rollover, and downgrade refusal. For each enabled rail and correspondent, verify partner transport, native authorization, finality, and reconciliation. Verify that excluded rails are isolated.
 - [ ] **Protect, publish, and test the exact SDK release.** Require independent GitHub review and prevent self-review. Enroll the custody-backed ML-DSA-87 signer and independently provision staging and promotion trust policies. Verify one archive digest through protected signing, staging, and promotion. Obtain separate publication approval and verify registry bytes before moving npm `latest`. Confirm downstream versions, integrity, and migrations, then exercise the strict profile from a clean install of the approved SDK. [Signed release instructions](docs/security/sdk-release-staging.md)
-- [ ] **Verify recovery, monitor exposure, and obtain authorization.** Test failover and recovery, protect and reverify archived payment evidence across key rotation, and monitor and report vulnerable algorithms and legacy paths. Map acceptance evidence to every applicable control and record any approved, owned, expiring exception. Add the preparedness badge after the authorizing official has issued a decision for the verified scope and revision.
+- [ ] **Verify recovery, monitor exposure, and obtain authorization.** Test failover and recovery, protect and reverify archived payment evidence across key rotation, and monitor and report vulnerable algorithms and legacy paths. Map acceptance evidence to every applicable control and record any approved, owned, expiring exception. Publish a badge for the named deployment after the authorizing official has issued a decision for the verified scope and revision.
 
 ## Repository Layout
 
