@@ -2,6 +2,14 @@
 
 The Publish Library workflow builds one tarball from the approved checkout and supplies the commit and SHA-384 digest independently of the artifact transfer. It prepares a v2 manifest with the package, version, Git commit, filename, length and SHA-384 digest. The release operator signs that exact manifest using their enrolled ML-DSA-87 key. The workflow retrieves the same archive and manifest from the request run before attaching the detached signature. Staging and promotion verify the signature and archive using separately provisioned release policies. Promotion also requires the digest from successful staging.
 
+## Rehearse SDK signing with an ephemeral key
+
+The [SDK signing rehearsal](../../.github/workflows/sdk-signing-rehearsal.yml) generates an ML-DSA-87 key in memory, builds the SDK from locked inputs, attaches a detached signature and verifies the exact archive using its public test policy. GitHub records the run in `sdk-release-signing-rehearsal` and retains the manifest, detached signature, public policy and digest receipt. This rehearsal uses test trust. Production signing uses the enrolled operator and protected environments below.
+
+```bash
+npm run example:cnsa-payment-release -- --signing-only /absolute/path/to/new-evidence-directory
+```
+
 ## Provision the release environments
 
 1. The repository maintainer protects the upstream default branch and creates the `sdk-release-signing`, `sdk-staging` and `sdk-promotion` GitHub environments. In each environment, enroll independent required reviewers, enable Prevent self-review, disable administrator bypass and restrict deployment to protected branches or a single Branch rule naming the default branch. Anyone able to change the workflow, its protected ref or the deployment policy controls the release boundary.
