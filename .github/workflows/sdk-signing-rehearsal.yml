@@ -1,0 +1,47 @@
+name: SDK signing rehearsal
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - ".github/workflows/sdk-signing-rehearsal.yml"
+      - "examples/quantum-safe-payment/signed-release.mjs"
+      - "scripts/sdk-release.mjs"
+      - "tests/release/**"
+      - "packages/enterprise-blockchain/**"
+      - "package.json"
+      - "package-lock.json"
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  rehearse:
+    runs-on: ubuntu-latest
+    environment: sdk-release-signing-rehearsal
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.2
+        with:
+          node-version: "24.18.0"
+          cache: npm
+      - name: Install locked build dependencies
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Verify release trust
+        run: node --test tests/release/*.test.mjs
+      - name: Pack, sign and verify the SDK with a generated test key
+        run: npm run example:cnsa-payment-release -- --signing-only "$RUNNER_TEMP/sdk-signing-rehearsal"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: sdk-signing-rehearsal-evidence
+          path: |
+            ${{ runner.temp }}/sdk-signing-rehearsal/signing-rehearsal.json
+            ${{ runner.temp }}/sdk-signing-rehearsal/local-test-policy.json
+            ${{ runner.temp }}/sdk-signing-rehearsal/artifact/manifest.json
+            ${{ runner.temp }}/sdk-signing-rehearsal/artifact/manifest.sig
+          if-no-files-found: error
+          retention-days: 7
