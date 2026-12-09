@@ -80,11 +80,13 @@ TypeScript repository demonstrating enterprise blockchain patterns.
 
 # npm Package
 
-**`@psavelis/enterprise-blockchain`** — Production-grade modules on npm
+**`@psavelis/enterprise-blockchain`** is the published TypeScript SDK.
 
 ```bash
 npm install @psavelis/enterprise-blockchain
 ```
+
+This command resolves npm's current `latest` tag. Strict payments require the signed archive approved for the deployment. [SDK release instructions](../security/sdk-release-staging.md)
 
 | Subpath Export      | Description                                   |
 | ------------------- | --------------------------------------------- |

@@ -1,209 +1,46 @@
 # Post-Quantum Cryptography Transition Guide
 
-Migration strategy for enterprise systems transitioning from classical to quantum-resistant cryptography.
+Start with a cryptographic inventory and the protection lifetime of each data set. Adversaries can collect encrypted traffic now and attempt to decrypt it later. Record public-key dependencies, firmware and software signing roots, and versions of hardware that will be difficult to replace. Prioritize high-value data and components with long procurement cycles. [NIST IR 8547, final](https://csrc.nist.gov/pubs/ir/8547/final) · [NSA December 2, 2026 advisory](https://www.nsa.gov/Press-Room/Press-Releases-Statements/Press-Release-View/Article/4662430/nsa-advises-immediate-transition-to-post-quantum-cryptography-to-protect-nation/)
 
-## Timeline Context
+## NIST standards and the SDK profiles
 
-Cryptographically Relevant Quantum Computers (CRQCs) capable of breaking RSA-2048 and ECDH-256 don't exist yet. NIST estimates 2030-2035 as earliest feasible dates, but timelines are uncertain. The threat model that drives action today:
+[FIPS 203](https://csrc.nist.gov/pubs/fips/203/final) defines ML-KEM for key establishment. [FIPS 204](https://csrc.nist.gov/pubs/fips/204/final) defines ML-DSA for signatures. [FIPS 205](https://csrc.nist.gov/pubs/fips/205/final) defines SLH-DSA. The SDK's staged payment profiles use these parameter sets and TLS modes.
 
-**Harvest Now, Decrypt Later**: Adversaries record encrypted traffic today, store it, and decrypt when CRQCs become available. Data with 10+ year confidentiality requirements (financial records, healthcare data, trade secrets) faces exposure risk now.
+| Payment profile     | TLS 1.3 key establishment                 | Payment signatures |
+| ------------------- | ----------------------------------------- | ------------------ |
+| Commercial          | X25519 with ML-KEM-768 (`X25519MLKEM768`) | ML-DSA-65          |
+| Strict (`cnsa-2.0`) | Standalone ML-KEM-1024 (`MLKEM1024`)      | ML-DSA-87          |
 
-## NIST Standardization Status
+Strict TLS uses `TLS_AES_256_GCM_SHA384`, ML-DSA-87 peer and issuer certificates, enrolled peer identities, and fresh revocation status on each hop. The staged strict payment envelope uses AES-256-GCM and HKDF-SHA-384. The SDK checks the configured runtime and certificate verifier identities. [Strict profile and TLS runbook](../security/cnsa-payment-staging.md)
 
-As of FIPS finalization (2024):
+The commercial TLS group is specified in [RFC 10024](https://www.rfc-editor.org/rfc/rfc10024.html). The commercial application-level hybrid KEM, described in [ADR-0003](../adr/ADR-0003-hybrid-kem-design.md), derives an envelope key from its X25519 and ML-KEM-768 secrets using HKDF-SHA-256. The strict staging reference tracks the CNSA TLS and certificate/CRL Internet-Drafts at the revisions recorded in the runbook. The sponsor determines which profiles and validated products apply to an actual deployment. [NSA CNSA Suite](https://www.nsa.gov/Resources/CNSA-Suite/) · [CNSA TLS profile, revision 07](https://datatracker.ietf.org/doc/draft-becker-cnsa2-tls-profile/07/) · [CNSA certificate and CRL profile, revision 08](https://datatracker.ietf.org/doc/draft-jenkins-cnsa2-pkix-profile/08/)
 
-| Algorithm          | Standard | Use Case                    | Status |
-| ------------------ | -------- | --------------------------- | ------ |
-| ML-KEM (Kyber)     | FIPS 203 | Key Encapsulation Mechanism | Final  |
-| ML-DSA (Dilithium) | FIPS 204 | Digital Signatures          | Final  |
-| SLH-DSA (SPHINCS+) | FIPS 205 | Hash-based Signatures       | Final  |
-| FN-DSA (FALCON)    | FIPS 206 | Signatures (compact)        | Draft  |
+## Size and interoperability checks
 
-This repository implements ML-KEM-768 and ML-DSA-65 as primary post-quantum primitives.
+Record key and message sizes before rollout. The table gives the raw ML-KEM sizes. TLS records and encoded key formats add their own overhead. [FIPS 203](https://csrc.nist.gov/pubs/fips/203/final)
 
-## Hybrid Construction
+| Parameter set | Encapsulation key | Decapsulation key | Ciphertext  | Shared secret |
+| ------------- | ----------------- | ----------------- | ----------- | ------------- |
+| ML-KEM-768    | 1,184 bytes       | 2,400 bytes       | 1,088 bytes | 32 bytes      |
+| ML-KEM-1024   | 1,568 bytes       | 3,168 bytes       | 1,568 bytes | 32 bytes      |
 
-The transition period uses hybrid cryptography: classical + post-quantum algorithms combined such that breaking the scheme requires breaking both.
+Exercise encapsulation and decapsulation across approved providers. For an altered ciphertext of the expected length, ML-KEM implicit rejection produces different key material. Test that the enclosing authenticated protocol refuses the message and records no settlement. [Strict payment acceptance](../security/cnsa-payment-staging.md)
 
-### Key Encapsulation
+## Migration phases
 
-X25519 (classical ECDH) combined with ML-KEM-768:
+1. Inventory each client, service, device, rail, and correspondent hop. Include firmware and release signing, custody, backup and recovery, and administration and telemetry. For each deployment instance record the algorithm, parameter set, purpose, exact provider or firmware, trust anchor, owner, required protection lifetime, and validation evidence.
+2. Select the applicable policy and profile. Identify dependencies on earlier algorithms and record where each is still needed. If the deployment uses the commercial profile during migration, isolate it and monitor its use. Review acquisition and replacement dates with the accountable owners. Plan milestones using the applicable policy and required protection lifetime.
+3. Verify the exact approved SDK archive, then exercise clean downstream installations and each enabled transport hop. Check authenticated peer identity, downgrade refusal, certificate status, rollover, custody and archival recovery. Keep rail simulators and excluded connectors outside strict settlement. Obtain direct evidence of each enabled rail's partner transport, native authority, finality and reconciliation before enabling settlement. [SDK production readiness](../security/sdk-production-readiness.md) · [Signed release and downstream verification](../security/sdk-release-staging.md)
 
-```typescript
-// Both shared secrets concatenated and fed into HKDF
-const combinedKey = hkdfSync(
-  "sha256",
-  Buffer.concat([x25519SharedSecret, kyberSharedSecret]),
-  domainSalt,
-  "hybrid-kem-v1",
-  32,
-);
-```
+## Run the reference examples
 
-Security properties:
+From a repository checkout, run the key-exchange examples and both synthetic payment profiles.
 
-- If ML-KEM is broken (cryptanalysis breakthrough), X25519 still protects
-- If X25519 is broken (CRQC), ML-KEM protects
-- Breaking the combined key requires breaking both algorithms
-
-### Digital Signatures
-
-Ed25519 (classical EdDSA) combined with ML-DSA-65:
-
-```typescript
-const hybridSignature = {
-  classical: ed25519.sign(message, classicalKey),
-  postQuantum: mldsa65.sign(message, pqKey),
-  algorithm: "Ed25519+ML-DSA-65",
-};
-```
-
-Verification requires both signatures to validate.
-
-## Migration Phases
-
-### Phase 1: Inventory (Current)
-
-Identify cryptographic usage across the system:
-
-| Usage               | Current Algorithm | PQ Replacement         | Priority |
-| ------------------- | ----------------- | ---------------------- | -------- |
-| TLS handshake       | X25519            | Hybrid X25519+ML-KEM   | High     |
-| Transaction signing | ECDSA P-256       | Hybrid Ed25519+ML-DSA  | High     |
-| Key wrapping        | AES-256-GCM       | No change (symmetric)  | N/A      |
-| Hash commitments    | SHA-256           | SHA-256 (quantum safe) | N/A      |
-
-Symmetric algorithms (AES-256) and hash functions (SHA-256) require no change—Grover's algorithm provides only quadratic speedup, not exponential.
-
-### Phase 2: Hybrid Deployment
-
-Deploy hybrid cryptography alongside classical:
-
-1. **Key generation**: Generate both classical and PQ key pairs
-2. **Encryption**: Use hybrid KEM, store both ciphertexts
-3. **Signing**: Generate both signatures, require both for verification
-4. **Backward compatibility**: Systems that don't understand PQ can still verify classical components
-
-### Phase 3: PQ-Only
-
-Once confidence in post-quantum algorithms matures (5-10 years after FIPS finalization):
-
-1. Deprecate classical-only verification
-2. Reduce hybrid to PQ-only for new deployments
-3. Maintain hybrid verification for historical data
-
-## Implementation in This Repository
-
-### Available Modules
-
-```bash
-# ML-KEM key exchange example
+```sh
 npm run example:kyber-kem
-
-# Hybrid KEM (X25519 + ML-KEM-768)
 npm run example:hybrid-kem
-
-# End-to-end quantum-safe payment
-npm run example:quantum-safe-payment
+npm run example:quantum-safe-payment -- --profile=commercial
+npm run example:quantum-safe-payment -- --profile=cnsa-2.0
 ```
 
-### Module API
-
-```typescript
-import { KyberKem, HybridKem, ML_KEM_SIZES } from "@enterprise-blockchain/mpc";
-
-// Pure ML-KEM-768
-const kem = new KyberKem();
-const keyPair = kem.generateKeyPair("ml-kem-768");
-const { ciphertext, sharedSecret } = kem.encapsulate(
-  keyPair.publicKey,
-  "ml-kem-768",
-);
-const decrypted = kem.decapsulate(ciphertext, keyPair.secretKey, "ml-kem-768");
-
-// Hybrid KEM
-const hybridKem = new HybridKem();
-const keyPairs = hybridKem.generateKeyPairs();
-const encapsulation = hybridKem.encapsulate(
-  keyPairs.x25519.publicKey,
-  keyPairs.kyber.publicKey,
-);
-```
-
-### Key Sizes
-
-ML-KEM-768 adds overhead compared to X25519:
-
-| Component     | X25519   | ML-KEM-768 | Hybrid Total        |
-| ------------- | -------- | ---------- | ------------------- |
-| Public key    | 32 bytes | 1184 bytes | 1216 bytes          |
-| Secret key    | 32 bytes | 2400 bytes | 2432 bytes          |
-| Ciphertext    | 32 bytes | 1088 bytes | 1120 bytes          |
-| Shared secret | 32 bytes | 32 bytes   | 32 bytes (combined) |
-
-Storage and bandwidth requirements increase roughly 35x for key material.
-
-## Protocol-Specific Considerations
-
-### Hyperledger Fabric
-
-Fabric 2.x uses ECDSA for transaction signing. Hybrid migration requires:
-
-1. Update chaincode signature verification to accept hybrid signatures
-2. Modify MSP identity certificates to include PQ public keys
-3. Update endorsement policy validators
-
-### Hyperledger Besu
-
-Besu uses secp256k1 for transaction signing (Ethereum standard). Migration options:
-
-1. EIP-7747 (draft): Account abstraction for PQ signatures
-2. L2 solutions with PQ validation
-3. Consortium-specific precompiles for hybrid verification
-
-### R3 Corda
-
-Corda supports pluggable cryptography. Add PQ providers to:
-
-1. Node configuration (cordapp deployment)
-2. Network parameters (consortium-wide)
-3. Flow signature verification
-
-## Testing PQ Implementations
-
-Property-based tests verify PQ invariants:
-
-```typescript
-// Implicit rejection: wrong key produces different shared secret
-test("ML-KEM: wrong secret key fails to decrypt", () => {
-  fc.assert(
-    fc.property(fc.constant(null), () => {
-      const keyPair1 = kem.generateKeyPair("ml-kem-768");
-      const keyPair2 = kem.generateKeyPair("ml-kem-768");
-      const encapsulation = kem.encapsulate(keyPair1.publicKey, "ml-kem-768");
-      const wrongDecap = kem.decapsulate(
-        encapsulation.ciphertext,
-        keyPair2.secretKey,
-        "ml-kem-768",
-      );
-      // Must be different (implicit rejection)
-      return !arraysEqual(encapsulation.sharedSecret, wrongDecap);
-    }),
-    { numRuns: 10 },
-  );
-});
-```
-
-See [testing-guide.md](testing-guide.md) for full property test documentation.
-
-## Decision Record
-
-The hybrid KEM design decision is documented in [ADR-0003](../adr/ADR-0003-hybrid-kem-design.md).
-
-## References
-
-- [NIST FIPS 203 (ML-KEM)](https://csrc.nist.gov/pubs/fips/203/final)
-- [NIST FIPS 204 (ML-DSA)](https://csrc.nist.gov/pubs/fips/204/final)
-- [Chrome X25519Kyber768](https://blog.chromium.org/2023/08/protecting-chrome-traffic-with-hybrid.html)
-- [Cloudflare PQ Deployment](https://blog.cloudflare.com/post-quantum-to-origins/)
-- [NSA CNSA 2.0](https://www.nsa.gov/Cybersecurity/NSA-Cybersecurity-News/Article-View/Article/3725979/)
+In external applications, import `KyberKem` and `HybridKem` from `@psavelis/enterprise-blockchain/mpc`. Use the README shipped with the resolved SDK version to check its exports and public contracts. For strict SDK acceptance, follow the signed staging workflow from a clean installation. [SDK API documentation](../../packages/enterprise-blockchain/README.md) · [Property tests](../../tests/kyber.property.test.ts)
