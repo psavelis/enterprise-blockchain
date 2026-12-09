@@ -66,6 +66,24 @@ See [packages/enterprise-blockchain/README.md](packages/enterprise-blockchain/RE
 
 The repository is organized around reusable domain modules and runnable examples. The focus is operational design: traceability, selective disclosure, credential verification, and reconciliation.
 
+## NSA preparedness (CNSA 2.0)
+
+NSA asks owners and operators of U.S. National Security Systems (NSS) to inventory cryptographic dependencies, assess risk, and accelerate the transition to post-quantum cryptography. This repository uses CNSA 2.0 as an engineering target for its opt-in payment profile. A deployment sponsor must determine the applicable policy and authorization scope. [NSA transition advisory](https://www.nsa.gov/Press-Room/Press-Releases-Statements/Press-Release-View/Article/4662430/nsa-advises-immediate-transition-to-post-quantum-cryptography-to-protect-nation/) · [NSA CNSA Suite](https://www.nsa.gov/Resources/CNSA-Suite/) · [NIST transition planning](https://csrc.nist.gov/pubs/ir/8547/final)
+
+### Completed in the reference repository
+
+- [x] **Inventory and migration baseline.** Documented the reference payment profiles, SDK migration path, and safeguards for release signing. [SDK readiness and migration guide](docs/security/sdk-production-readiness.md)
+- [x] **Strict profile in staging.** Exercised ML-KEM-1024, ML-DSA-87, AES-256-GCM, and SHA-384 in the strict payment profile. Tests covered TLS peer identity and revocation, synthetic custody and settlement, and 23 installed SDK `2.0.0` acceptance cases on Linux. [Staging guide](docs/security/cnsa-payment-staging.md) · [Linux acceptance run](https://github.com/psavelis/enterprise-blockchain/actions/runs/48219785102)
+- [x] **Release integrity rehearsal and branch restrictions.** Verified detached ML-DSA-87 signing with a throwaway key. Restricted the signing, staging, and promotion environments to the `main` branch and disabled administrator bypass. [Signing rehearsal](https://github.com/psavelis/enterprise-blockchain/actions/runs/48219785016) · [Release controls](docs/security/sdk-release-staging.md)
+
+### Remaining for release and a named deployment
+
+- [ ] **Confirm scope and policy.** Record the sponsor, system boundary, NSS determination, governing policy, applicable product profiles, and designated authorizing official.
+- [ ] **Inventory exposure and plan the transition.** Record deployed algorithms, providers and firmware, trust anchors, owners, and data lifetimes across payment, management, backup, and partner links. Prioritize long-lived sensitive data, vulnerable firmware signatures, and hardware roots of trust. Specify approved capabilities for procurement, plan upgrades or replacements for fielded equipment, and verify capacity to upgrade cryptographic algorithms.
+- [ ] **Verify custody, PKI, and rail boundaries.** Verify the actual hardware and firmware, approved modes, non-exportable keys, and independent custody roles. Exercise production identity checks, revocation, rollover, and downgrade refusal. For each enabled rail and correspondent, verify partner transport, native authorization, finality, and reconciliation. Verify that excluded rails are isolated.
+- [ ] **Protect, publish, and test the exact SDK release.** Require independent GitHub review and prevent self-review. Enroll the custody-backed ML-DSA-87 signer and independently provision staging and promotion trust policies. Verify one archive digest through protected signing, staging, and promotion. Obtain separate publication approval and verify registry bytes before moving npm `latest`. Confirm downstream versions, integrity, and migrations, then exercise the strict profile from a clean install of the approved SDK. [Signed release instructions](docs/security/sdk-release-staging.md)
+- [ ] **Verify recovery, monitor exposure, and obtain authorization.** Test failover and recovery, protect and reverify archived payment evidence across key rotation, and monitor and report vulnerable algorithms and legacy paths. Map acceptance evidence to every applicable control and record any approved, owned, expiring exception. Add the preparedness badge after the authorizing official has issued a decision for the verified scope and revision.
+
 ## Repository Layout
 
 - `modules/`: Reusable TypeScript modules that model enterprise blockchain capabilities.
